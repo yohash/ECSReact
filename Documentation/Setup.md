@@ -327,6 +327,18 @@ public struct TakeDamageAction : IGameAction { public Entity target; public int 
 
 Then regenerate (*ECS React → Auto Generate All*): generated state change notification systems now use the plain attribute and run in `UINotificationSystemGroup`.
 
+## Upgrading to 0.4.0
+
+0.4.0 makes `Order` on `[Reducer]` and `[Middleware]` work: generated systems now run after every lower-`Order` system in their update group. See [API: Execution order](API.md#execution-order-order).
+
+1. **If no system sets `Order`, nothing changes.** With every system at the default `Order = 0` the generated code is identical to 0.3.0, so you don't need to regenerate.
+
+2. **If any system sets `Order`, regenerate every namespace** (*ECS React → Auto Generate All*, all namespaces selected). Generated files now carry `[UpdateAfter]` attributes, so regenerating only some namespaces leaves the others unordered. The generator warns about any file it finds out of date.
+
+3. **Check the console after generating.** Warnings starting `[ECSReact]` name systems that can't be ordered: a system that isn't generated or compiled, or one in an assembly the dependent can't reference, such as an asmdef that would need to reference `Assembly-CSharp`. Move those systems into an assembly that can reference the other, or accept that they aren't ordered against each other.
+
+4. **From now on, regenerate every namespace after changing an `Order` value, or after removing or renaming a `[Reducer]` / `[Middleware]` or deleting an imported sample.** Generated files reference systems in other namespaces, so a stale file can contradict the new order or fail to compile.
+
 ## Next
 
 1. [Overview](Overview.md)
