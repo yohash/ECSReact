@@ -416,11 +416,17 @@ namespace ECSReact.Editor.CodeGeneration
       var compiledAssemblyByFullName = new Dictionary<string, string>(StringComparer.Ordinal);
       var systems = new List<OrderedSystem>();
       foreach (var kvp in infos) {
-        bool available = generatedNow.Contains(kvp.Key);
+        bool generated = generatedNow.Contains(kvp.Key);
+        bool available = generated;
+        IReadOnlyList<string> existingAfter = null;
+
         var compiled = FindCompiledType(kvp.Key);
         if (compiled != null) {
           compiledAssemblyByFullName[kvp.Key] = compiled.Assembly.GetName().Name;
           available = true;
+          // A system kept as it is keeps the [UpdateAfter] edges it was compiled with.
+          if (!generated)
+            existingAfter = CompiledUpdateAfterTargets(compiled);
         }
 
         systems.Add(new OrderedSystem
@@ -428,7 +434,9 @@ namespace ECSReact.Editor.CodeGeneration
           FullName = kvp.Key,
           Group = kvp.Value.group,
           Order = kvp.Value.order,
-          Available = available
+          Available = available,
+          Generated = generated,
+          ExistingAfter = existingAfter
         });
       }
 
@@ -448,10 +456,6 @@ namespace ECSReact.Editor.CodeGeneration
 
       bool CanReference(OrderedSystem dependent, OrderedSystem predecessor)
       {
-        // Only systems written in this run get attributes; don't warn about the others.
-        if (!generatedNow.Contains(dependent.FullName))
-          return true;
-
         string from = AssemblyOf(dependent);
         string to = AssemblyOf(predecessor);
         if (from == null || to == null || from == to)
@@ -465,6 +469,22 @@ namespace ECSReact.Editor.CodeGeneration
       }
 
       return SystemOrderPlanner.Plan(systems, CanReference);
+    }
+
+    /// <summary>Fully qualified names of the systems in <paramref name="system"/>'s [UpdateAfter] attributes.</summary>
+    public static IReadOnlyList<string> CompiledUpdateAfterTargets(Type system)
+    {
+      try {
+        return system
+          .GetCustomAttributes(typeof(Unity.Entities.UpdateAfterAttribute), inherit: false)
+          .Cast<Unity.Entities.UpdateAfterAttribute>()
+          .Select(a => a.SystemType?.FullName)
+          .Where(n => !string.IsNullOrEmpty(n))
+          .Distinct(StringComparer.Ordinal)
+          .ToList();
+      } catch (Exception) {
+        return Array.Empty<string>();
+      }
     }
 
     private static Type FindCompiledType(string fullName)

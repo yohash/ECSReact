@@ -4,6 +4,7 @@
     "references": [
         "ECSReact.Core.Runtime",
         "ECSReact.Core.Editor",
+        "Unity.Entities",
         "UnityEngine.TestRunner",
         "UnityEditor.TestRunner"
     ],
