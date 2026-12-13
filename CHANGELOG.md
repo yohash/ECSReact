@@ -7,15 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## \[Unreleased]
 
+### Added
+
+###### `ISystemBridgeGenerator.GenerateISystemBridgeCode(namespaces, ref files)`
+
+Generates the ISystem bridges for several namespaces in one run, planning `Order` across all of them. `Auto Generate All` uses it. `GenerateISystemBridgeCodeForNamespace` still works. `BuildReducerSource` / `BuildMiddlewareSource` (now `public static`, returning the source) and `CompiledUpdateAfterTargets` are public for tooling and tests.
+
 ### Fixed
 
 ###### `Order` on `[Reducer]` and `[Middleware]` now sets execution order (#14)
 
-`Order` was documented as "lower values execute first" but the ISystem bridge generator never emitted any ordering, so systems in a group ran in whatever order Entities picked. Generated systems now get `[UpdateAfter(typeof(global::...))]` for every system with the next lower `Order` value in the same update group (frame and fixed lanes, middleware and reducers, ordered separately), across all namespaces. Systems with the default `Order = 0` get no new attributes, so projects that don't set `Order` see no change in generated code. Systems that can't be referenced (not generated and not compiled, or in an assembly the dependent can't reference) are skipped with a console warning. Regenerate every namespace after upgrading if you use `Order`. See *API: Execution order*.
-
-###### `Auto Generate All` plans ISystem bridge ordering across every selected namespace in one pass
-
-`ISystemBridgeGenerator.GenerateISystemBridgeCode(namespaces, ref files)` generates several namespaces at once; `GenerateISystemBridgeCodeForNamespace` still works and plans ordering against every discovered system.
+`Order` was documented as "lower values execute first" but the ISystem bridge generator never emitted any ordering, so systems in a group ran in whatever order Entities picked. Generated systems now get `[UpdateAfter(typeof(global::...))]` so that each runs after every lower-`Order` system in the same update group (frame and fixed lanes, middleware and reducers, ordered separately), across all namespaces and assemblies that can reference each other. Systems with the default `Order = 0` get no new attributes, so projects that don't set `Order` see no change in generated code. Systems that can't be referenced (not generated and not compiled, or in an assembly the dependent can't reference) are skipped with a console warning. Generated files kept from an earlier run are checked: an out-of-date file is reported, and no attribute that would close an update cycle with it is emitted. Regenerate every namespace after upgrading if you use `Order`, and after changing an `Order` value or removing a system. See *API: Execution order*.
 
 ## \[0.3.0] - 2026-11-13
 
