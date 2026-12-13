@@ -172,6 +172,21 @@ StateChangeNotificationSystem<T>
 [FixedStepAction]                                     // On an IGameAction struct: process it on the fixed step
 ```
 
+### Execution order: `Order`
+
+`Order` on `[Reducer]` and `[Middleware]` sets the order of the generated systems inside their update group. Lower values run first; the default is `0` and negative values are allowed.
+
+- **Scope:** systems are only ordered against systems in the same group, so middleware against middleware and reducers against reducers, in the same lane. Middleware always runs before reducers, and the fixed lane (`FixedMiddlewareSystemGroup`, `FixedReducerSystemGroup`) is ordered separately from the frame lane. Namespaces don't matter: `Order = 10` in one namespace runs after `Order = 0` in another.
+- **How:** the ISystem bridge generator emits `[UpdateAfter(typeof(global::...))]` on each system for every system with the next lower `Order` value in the same group. The lowest value gets no attributes, so when every system uses `Order = 0` the generated code is the same as before.
+- **Same value:** systems with the same `Order` are not ordered against each other. Entities decides their relative order, as it does for any unordered systems; don't depend on it.
+- **Missing systems:** a system that isn't generated in this run and isn't compiled yet is skipped with a console warning, and its dependents are ordered after the next lower `Order` value that does exist. An edge is also skipped with a warning when the dependent's generated file can't reference the other system's assembly (for example, two unrelated assembly definitions). Generate every namespace together (`ECS React > Auto Generate All Code`) after changing an `Order` value, so every affected file is rewritten.
+
+```csharp
+[Middleware(Order = -10)] public struct ValidateMiddleware : IMiddleware<AttackAction> { ... }  // runs first
+[Middleware]              public struct LoggingMiddleware  : IMiddleware<AttackAction> { ... }  // Order = 0
+[Middleware(Order = 10)]  public struct EnrichMiddleware   : IMiddleware<AttackAction> { ... }  // runs last
+```
+
 ### Placing hand-written systems
 
 Put hand-written systems into ECSReact's groups with Unity's plain `UpdateInGroup` attribute:

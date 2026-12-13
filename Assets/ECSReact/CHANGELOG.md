@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## \[Unreleased]
+
+### Fixed
+
+###### `Order` on `[Reducer]` and `[Middleware]` now sets execution order (#14)
+
+`Order` was documented as "lower values execute first" but the ISystem bridge generator never emitted any ordering, so systems in a group ran in whatever order Entities picked. Generated systems now get `[UpdateAfter(typeof(global::...))]` for every system with the next lower `Order` value in the same update group (frame and fixed lanes, middleware and reducers, ordered separately), across all namespaces. Systems with the default `Order = 0` get no new attributes, so projects that don't set `Order` see no change in generated code. Systems that can't be referenced (not generated and not compiled, or in an assembly the dependent can't reference) are skipped with a console warning. Regenerate every namespace after upgrading if you use `Order`. See *API: Execution order*.
+
+###### `Auto Generate All` plans ISystem bridge ordering across every selected namespace in one pass
+
+`ISystemBridgeGenerator.GenerateISystemBridgeCode(namespaces, ref files)` generates several namespaces at once; `GenerateISystemBridgeCodeForNamespace` still works and plans ordering against every discovered system.
+
 ## \[0.3.0] - 2026-11-13
 
 ### Fixed

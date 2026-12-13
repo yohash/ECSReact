@@ -5,6 +5,7 @@ using System.Linq;
 using System.Reflection;
 using System.Text;
 using UnityEditor;
+using UnityEditor.Compilation;
 using UnityEngine;
 using ECSReact.Core;
 
@@ -238,134 +239,22 @@ namespace ECSReact.Editor.CodeGeneration
       var previousGroups = new Dictionary<string, NamespaceGroup>(namespaceGroups);
       namespaceGroups.Clear();
 
-      var assemblies = AppDomain.CurrentDomain.GetAssemblies();
-      foreach (var assembly in assemblies) {
-        try {
-          var types = assembly.GetTypes();
-          foreach (var type in types) {
-            // Find Reducers
-            var reducerAttr = type.GetCustomAttribute<ReducerAttribute>();
-            if (reducerAttr != null && type.IsValueType) {
+      BridgeSystemDiscovery.DiscoverAll(out var reducers, out var middleware);
 
-              var interfaces = type.GetInterfaces();
-              foreach (var iface in interfaces) {
-                if (iface.IsGenericType) {
-                  var genDef = iface.GetGenericTypeDefinition();
-                  var genericArgs = iface.GetGenericArguments();
+      foreach (var reducerInfo in reducers) {
+        var group = GetOrCreateGroup(reducerInfo.namespaceName, previousGroups, out var previousGroup);
+        var previousReducer = previousGroup?.reducers.FirstOrDefault(r => r.structName == reducerInfo.structName);
+        if (previousReducer != null)
+          reducerInfo.shouldGenerate = previousReducer.shouldGenerate;
+        group.reducers.Add(reducerInfo);
+      }
 
-                  ReducerInfo reducerInfo = null;
-
-                  if (genDef == typeof(IReducer<,>)) {
-                    reducerInfo = new ReducerInfo
-                    {
-                      structType = type,
-                      structName = type.Name,
-                      namespaceName = type.Namespace ?? "Global",
-                      stateType = genericArgs[0].Name,
-                      stateNamespaceName = genericArgs[0].Namespace ?? "Global",
-                      actionType = genericArgs[1].Name,
-                      actionNamespaceName = genericArgs[1].Namespace ?? "Global",
-                      disableBurst = reducerAttr.DisableBurst,
-                      order = reducerAttr.Order,
-                      isFixedLane = genericArgs[1].GetCustomAttribute<FixedStepActionAttribute>(false) != null,
-                      systemName = reducerAttr.SystemName ?? $"{type.Name}_System",
-                      shouldGenerate = true
-                    };
-                  }
-
-                  if (reducerInfo != null) {
-                    // Get or create namespace group
-                    if (!namespaceGroups.ContainsKey(reducerInfo.namespaceName)) {
-                      namespaceGroups[reducerInfo.namespaceName] = new NamespaceGroup
-                      {
-                        namespaceName = reducerInfo.namespaceName,
-                        includeInGeneration = reducerInfo.namespaceName == "ECSReact.Core" ? false : true,
-                        isExpanded = reducerInfo.namespaceName == "ECSReact.Core" ? false : true,
-                        reducers = new List<ReducerInfo>(),
-                        middleware = new List<MiddlewareInfo>()
-                      };
-                    }
-
-                    // Preserve previous settings if they exist
-                    if (previousGroups.TryGetValue(reducerInfo.namespaceName, out var previousGroup)) {
-                      var previousReducer = previousGroup.reducers.FirstOrDefault(r => r.structName == type.Name);
-                      if (previousReducer != null) {
-                        reducerInfo.shouldGenerate = previousReducer.shouldGenerate;
-                      }
-
-                      namespaceGroups[reducerInfo.namespaceName].includeInGeneration = previousGroup.includeInGeneration;
-                      namespaceGroups[reducerInfo.namespaceName].isExpanded = previousGroup.isExpanded;
-                    }
-
-                    namespaceGroups[reducerInfo.namespaceName].reducers.Add(reducerInfo);
-                    break;
-                  }
-                }
-              }
-            }
-
-            // Find Middleware
-            var middlewareAttr = type.GetCustomAttribute<MiddlewareAttribute>();
-            if (middlewareAttr != null && type.IsValueType) {
-              var interfaces = type.GetInterfaces();
-              foreach (var iface in interfaces) {
-                if (iface.IsGenericType) {
-                  var genDef = iface.GetGenericTypeDefinition();
-                  var genericArgs = iface.GetGenericArguments();
-
-                  MiddlewareInfo middlewareInfo = null;
-
-                  if (genDef == typeof(IMiddleware<>)) {
-                    middlewareInfo = new MiddlewareInfo
-                    {
-                      structType = type,
-                      structName = type.Name,
-                      namespaceName = type.Namespace ?? "Global",
-                      actionType = genericArgs[0].Name,
-                      actionNamespaceName = genericArgs[0].Namespace ?? "Global",
-                      disableBurst = middlewareAttr.DisableBurst,
-                      order = middlewareAttr.Order,
-                      isFixedLane = genericArgs[0].GetCustomAttribute<FixedStepActionAttribute>(false) != null,
-                      systemName = middlewareAttr.SystemName ?? $"{type.Name}_System",
-                      shouldGenerate = true
-                    };
-                  }
-
-                  if (middlewareInfo != null) {
-                    // Get or create namespace group
-                    if (!namespaceGroups.ContainsKey(middlewareInfo.namespaceName)) {
-                      namespaceGroups[middlewareInfo.namespaceName] = new NamespaceGroup
-                      {
-                        namespaceName = middlewareInfo.namespaceName,
-                        includeInGeneration = middlewareInfo.namespaceName == "ECSReact.Core" ? false : true,
-                        isExpanded = middlewareInfo.namespaceName == "ECSReact.Core" ? false : true,
-                        reducers = new List<ReducerInfo>(),
-                        middleware = new List<MiddlewareInfo>()
-                      };
-                    }
-
-                    // Preserve previous settings if they exist
-                    if (previousGroups.TryGetValue(middlewareInfo.namespaceName, out var previousGroup)) {
-                      var previousMiddleware = previousGroup.middleware.FirstOrDefault(m => m.structName == type.Name);
-                      if (previousMiddleware != null) {
-                        middlewareInfo.shouldGenerate = previousMiddleware.shouldGenerate;
-                      }
-
-                      namespaceGroups[middlewareInfo.namespaceName].includeInGeneration = previousGroup.includeInGeneration;
-                      namespaceGroups[middlewareInfo.namespaceName].isExpanded = previousGroup.isExpanded;
-                    }
-
-                    namespaceGroups[middlewareInfo.namespaceName].middleware.Add(middlewareInfo);
-                    break;
-                  }
-                }
-              }
-            }
-          }
-        } catch (Exception ex) {
-          if (verboseLogging)
-            Debug.LogWarning($"Could not process assembly {assembly.FullName}: {ex.Message}");
-        }
+      foreach (var middlewareInfo in middleware) {
+        var group = GetOrCreateGroup(middlewareInfo.namespaceName, previousGroups, out var previousGroup);
+        var previousMiddleware = previousGroup?.middleware.FirstOrDefault(m => m.structName == middlewareInfo.structName);
+        if (previousMiddleware != null)
+          middlewareInfo.shouldGenerate = previousMiddleware.shouldGenerate;
+        group.middleware.Add(middlewareInfo);
       }
 
       // Sort systems within each namespace
@@ -379,6 +268,29 @@ namespace ECSReact.Editor.CodeGeneration
 
       if (verboseLogging)
         Debug.Log($"Found {totalReducers} reducers and {totalMiddleware} middleware across {namespaceGroups.Count} namespaces");
+    }
+
+    private NamespaceGroup GetOrCreateGroup(
+      string namespaceName,
+      Dictionary<string, NamespaceGroup> previousGroups,
+      out NamespaceGroup previousGroup)
+    {
+      previousGroups.TryGetValue(namespaceName, out previousGroup);
+
+      if (!namespaceGroups.TryGetValue(namespaceName, out var group)) {
+        bool isCore = namespaceName == "ECSReact.Core";
+        group = new NamespaceGroup
+        {
+          namespaceName = namespaceName,
+          includeInGeneration = previousGroup?.includeInGeneration ?? !isCore,
+          isExpanded = previousGroup?.isExpanded ?? !isCore,
+          reducers = new List<ReducerInfo>(),
+          middleware = new List<MiddlewareInfo>()
+        };
+        namespaceGroups[namespaceName] = group;
+      }
+
+      return group;
     }
 
     private bool HasSystemsToGenerate()
@@ -401,13 +313,8 @@ namespace ECSReact.Editor.CodeGeneration
       }
 
       List<string> generatedFiles = new List<string>();
-      int generatedCount = 0;
-
-      foreach (var namespaceGroup in selectedNamespaces) {
-        GenerateISystemBridgeCodeForNamespace(namespaceGroup, ref generatedFiles);
-        generatedCount += namespaceGroup.reducers.Count(r => r.shouldGenerate);
-        generatedCount += namespaceGroup.middleware.Count(m => m.shouldGenerate);
-      }
+      GenerateISystemBridgeCode(selectedNamespaces, ref generatedFiles);
+      int generatedCount = generatedFiles.Count;
 
       AssetDatabase.Refresh();
 
@@ -421,10 +328,32 @@ namespace ECSReact.Editor.CodeGeneration
     }
 
     /// <summary>
-    /// Public method for AutoGenerateAll to generate ISystem bridges for a specific namespace.
-    /// Follows the same pattern as other generators.
+    /// Generates the ISystem bridges for the selected systems of every given namespace in one run.
+    /// Ordering ([UpdateAfter] from Order values) is planned across every discovered system in every
+    /// namespace, so call this once with all namespaces rather than once per namespace.
+    /// </summary>
+    public void GenerateISystemBridgeCode(IEnumerable<NamespaceGroup> namespaces, ref List<string> generatedFiles)
+    {
+      var namespaceList = namespaces.Where(n => n != null).ToList();
+      var plan = PlanOrdering(namespaceList);
+      foreach (var warning in plan.Warnings)
+        Debug.LogWarning(warning);
+
+      foreach (var namespaceGroup in namespaceList)
+        GenerateNamespace(namespaceGroup, plan, ref generatedFiles);
+    }
+
+    /// <summary>
+    /// Generates the ISystem bridges for one namespace. Ordering is still planned against every
+    /// discovered system; systems in other namespaces count as present only if already compiled.
+    /// Prefer <see cref="GenerateISystemBridgeCode"/> when generating several namespaces.
     /// </summary>
     public void GenerateISystemBridgeCodeForNamespace(NamespaceGroup namespaceGroup, ref List<string> generatedFiles)
+    {
+      GenerateISystemBridgeCode(new[] { namespaceGroup }, ref generatedFiles);
+    }
+
+    private void GenerateNamespace(NamespaceGroup namespaceGroup, OrderingPlan plan, ref List<string> generatedFiles)
     {
       var selectedReducers = namespaceGroup.reducers.Where(r => r.shouldGenerate).ToList();
       var selectedMiddleware = namespaceGroup.middleware.Where(m => m.shouldGenerate).ToList();
@@ -435,30 +364,174 @@ namespace ECSReact.Editor.CodeGeneration
       }
 
       foreach (var reducer in selectedReducers) {
-        GenerateReducerSystem(reducer);
-
-        // Track generated file
-        string namespacePath = namespaceGroup.namespaceName.Replace('.', Path.DirectorySeparatorChar);
-        string fullPath = Path.Combine(outputPath, namespacePath, "Generated");
-        string filePath = Path.Combine(fullPath, $"{reducer.systemName}.cs");
-        generatedFiles.Add(filePath);
+        var after = plan.PredecessorsOf(BridgeSystemDiscovery.SystemFullName(reducer));
+        WriteGeneratedFile(reducer.namespaceName, reducer.systemName, BuildReducerSource(reducer, after, generateXmlDocs));
+        generatedFiles.Add(GetOutputFilePath(outputPath, reducer.namespaceName, reducer.systemName));
       }
 
       foreach (var middleware in selectedMiddleware) {
-        GenerateMiddlewareSystem(middleware);
-
-        // Track generated file
-        string namespacePath = namespaceGroup.namespaceName.Replace('.', Path.DirectorySeparatorChar);
-        string fullPath = Path.Combine(outputPath, namespacePath, "Generated");
-        string filePath = Path.Combine(fullPath, $"{middleware.systemName}.cs");
-        generatedFiles.Add(filePath);
+        var after = plan.PredecessorsOf(BridgeSystemDiscovery.SystemFullName(middleware));
+        WriteGeneratedFile(middleware.namespaceName, middleware.systemName, BuildMiddlewareSource(middleware, after, generateXmlDocs));
+        generatedFiles.Add(GetOutputFilePath(outputPath, middleware.namespaceName, middleware.systemName));
       }
+    }
+
+    // ───────────────────────────── Ordering (issue #14) ─────────────────────────────
+
+    /// <summary>
+    /// Plans [UpdateAfter] edges from Order values across every discovered [Reducer] / [Middleware]
+    /// in every namespace. A system counts as available if it is generated in this run or its
+    /// generated system type is already compiled; an edge is kept only if the dependent's output
+    /// assembly can reference the predecessor's assembly.
+    /// </summary>
+    private OrderingPlan PlanOrdering(List<NamespaceGroup> toGenerate)
+    {
+      var generatedNow = new HashSet<string>(StringComparer.Ordinal);
+      var infos = new Dictionary<string, (string ns, string systemName, string group, int order)>(StringComparer.Ordinal);
+
+      void Add(string ns, string systemName, string group, int order, bool generate)
+      {
+        string fullName = BridgeSystemDiscovery.SystemFullName(ns, systemName);
+        if (generate)
+          generatedNow.Add(fullName);
+        if (!infos.ContainsKey(fullName))
+          infos[fullName] = (ns, systemName, group, order);
+      }
+
+      // The systems selected for this run come first: they reflect the caller's view.
+      foreach (var ns in toGenerate) {
+        foreach (var r in ns.reducers)
+          Add(r.namespaceName, r.systemName, BridgeSystemDiscovery.GroupOf(r), r.order, r.shouldGenerate);
+        foreach (var m in ns.middleware)
+          Add(m.namespaceName, m.systemName, BridgeSystemDiscovery.GroupOf(m), m.order, m.shouldGenerate);
+      }
+
+      // Then every other system in every namespace (unticked, excluded, ECSReact.Core, ...).
+      BridgeSystemDiscovery.DiscoverAll(out var allReducers, out var allMiddleware);
+      foreach (var r in allReducers)
+        Add(r.namespaceName, r.systemName, BridgeSystemDiscovery.GroupOf(r), r.order, false);
+      foreach (var m in allMiddleware)
+        Add(m.namespaceName, m.systemName, BridgeSystemDiscovery.GroupOf(m), m.order, false);
+
+      var compiledAssemblyByFullName = new Dictionary<string, string>(StringComparer.Ordinal);
+      var systems = new List<OrderedSystem>();
+      foreach (var kvp in infos) {
+        bool available = generatedNow.Contains(kvp.Key);
+        var compiled = FindCompiledType(kvp.Key);
+        if (compiled != null) {
+          compiledAssemblyByFullName[kvp.Key] = compiled.Assembly.GetName().Name;
+          available = true;
+        }
+
+        systems.Add(new OrderedSystem
+        {
+          FullName = kvp.Key,
+          Group = kvp.Value.group,
+          Order = kvp.Value.order,
+          Available = available
+        });
+      }
+
+      // Only systems with a non-default ordering need any of the assembly work below.
+      if (systems.Select(s => s.Order).Distinct().Count() <= 1)
+        return SystemOrderPlanner.Plan(systems);
+
+      var references = BuildAssemblyReferenceMap();
+
+      string AssemblyOf(OrderedSystem system)
+      {
+        var (ns, systemName, _, _) = infos[system.FullName];
+        if (generatedNow.Contains(system.FullName))
+          return AssemblyForScriptPath(GetOutputFilePath(outputPath, ns, systemName));
+        return compiledAssemblyByFullName.TryGetValue(system.FullName, out var name) ? name : null;
+      }
+
+      bool CanReference(OrderedSystem dependent, OrderedSystem predecessor)
+      {
+        // Only systems written in this run get attributes; don't warn about the others.
+        if (!generatedNow.Contains(dependent.FullName))
+          return true;
+
+        string from = AssemblyOf(dependent);
+        string to = AssemblyOf(predecessor);
+        if (from == null || to == null || from == to)
+          return true;
+
+        // Unknown assembly (e.g. nothing compiled into it yet): assume it can, as before.
+        if (!references.TryGetValue(from, out var referenced))
+          return true;
+
+        return referenced.Contains(to);
+      }
+
+      return SystemOrderPlanner.Plan(systems, CanReference);
+    }
+
+    private static Type FindCompiledType(string fullName)
+    {
+      foreach (var assembly in AppDomain.CurrentDomain.GetAssemblies()) {
+        try {
+          var type = assembly.GetType(fullName, throwOnError: false);
+          if (type != null)
+            return type;
+        } catch (Exception) {
+          // Dynamic or unloadable assemblies: skip.
+        }
+      }
+      return null;
+    }
+
+    /// <summary>Assembly name (without .dll) that Unity compiles a script at <paramref name="path"/> into.</summary>
+    private static string AssemblyForScriptPath(string path)
+    {
+      try {
+        string name = CompilationPipeline.GetAssemblyNameFromScriptPath(path.Replace('\\', '/'));
+        if (string.IsNullOrEmpty(name))
+          return null;
+        return name.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) ? name.Substring(0, name.Length - 4) : name;
+      } catch (Exception) {
+        return null;
+      }
+    }
+
+    /// <summary>Direct assembly references of every assembly Unity compiles, keyed by assembly name.</summary>
+    private static Dictionary<string, HashSet<string>> BuildAssemblyReferenceMap()
+    {
+      var map = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+      try {
+        foreach (var assembly in CompilationPipeline.GetAssemblies(AssembliesType.Editor)) {
+          map[assembly.name] = new HashSet<string>(
+            assembly.assemblyReferences.Select(a => a.name), StringComparer.Ordinal);
+        }
+      } catch (Exception) {
+        // Leave the map empty: every edge is then assumed referenceable.
+      }
+      return map;
+    }
+
+    // ───────────────────────────── Source generation ─────────────────────────────
+
+    public static string GetOutputFilePath(string outputPath, string namespaceName, string systemName)
+    {
+      string namespacePath = namespaceName.Replace('.', Path.DirectorySeparatorChar);
+      return Path.Combine(outputPath, namespacePath, "Generated", $"{systemName}.cs");
+    }
+
+    /// <summary>[UpdateAfter] lines for the systems a generated system must run after (issue #14).</summary>
+    private static void AppendUpdateAfter(StringBuilder sb, IReadOnlyList<string> after)
+    {
+      if (after == null)
+        return;
+      foreach (var predecessor in after)
+        sb.AppendLine($"  [UpdateAfter(typeof(global::{predecessor}))]");
     }
 
     /// <summary>Tag component that action entities carry in the given lane.</summary>
     private static string LaneTag(bool isFixedLane) => isFixedLane ? "FixedActionTag" : "ActionTag";
 
-    private void GenerateReducerSystem(ReducerInfo reducer)
+    /// <summary>Source of the ISystem bridge for <paramref name="reducer"/>.</summary>
+    /// <param name="after">Fully qualified systems to emit [UpdateAfter] for (from Order values).</param>
+    public static string BuildReducerSource(ReducerInfo reducer, IReadOnlyList<string> after, bool generateXmlDocs)
     {
       var sb = new StringBuilder();
 
@@ -492,6 +565,7 @@ namespace ECSReact.Editor.CodeGeneration
       sb.AppendLine(reducer.isFixedLane
         ? "  [UpdateInGroup(typeof(FixedReducerSystemGroup))]"
         : "  [UpdateInGroup(typeof(ReducerSystemGroup))]");
+      AppendUpdateAfter(sb, after);
       if (!reducer.disableBurst)
         sb.AppendLine("  [BurstCompile]");
       sb.AppendLine($"  public partial struct {reducer.systemName} : ISystem");
@@ -575,10 +649,12 @@ namespace ECSReact.Editor.CodeGeneration
       sb.AppendLine("  }");
       sb.AppendLine("}");
 
-      WriteGeneratedFile(reducer.namespaceName, reducer.systemName, sb.ToString());
+      return sb.ToString();
     }
 
-    private void GenerateMiddlewareSystem(MiddlewareInfo middleware)
+    /// <summary>Source of the ISystem bridge for <paramref name="middleware"/>.</summary>
+    /// <param name="after">Fully qualified systems to emit [UpdateAfter] for (from Order values).</param>
+    public static string BuildMiddlewareSource(MiddlewareInfo middleware, IReadOnlyList<string> after, bool generateXmlDocs)
     {
       var sb = new StringBuilder();
 
@@ -611,6 +687,7 @@ namespace ECSReact.Editor.CodeGeneration
       sb.AppendLine(middleware.isFixedLane
         ? "  [UpdateInGroup(typeof(FixedMiddlewareSystemGroup))]"
         : "  [UpdateInGroup(typeof(MiddlewareSystemGroup))]");
+      AppendUpdateAfter(sb, after);
       if (!middleware.disableBurst)
         sb.AppendLine("  [BurstCompile]");  // System-level Burst (for OnCreate)
       sb.AppendLine($"  public partial struct {middleware.systemName} : ISystem");
@@ -715,10 +792,10 @@ namespace ECSReact.Editor.CodeGeneration
       sb.AppendLine("  }");
       sb.AppendLine("}");
 
-      WriteGeneratedFile(middleware.namespaceName, middleware.systemName, sb.ToString());
+      return sb.ToString();
     }
 
-    private void GenerateFileHeader(StringBuilder sb, string sourceName, string systemType)
+    private static void GenerateFileHeader(StringBuilder sb, string sourceName, string systemType)
     {
       sb.AppendLine("// <auto-generated>");
       sb.AppendLine($"// Generated by ECSReact ISystem Bridge Generator");
@@ -731,14 +808,13 @@ namespace ECSReact.Editor.CodeGeneration
 
     private void WriteGeneratedFile(string namespaceName, string systemName, string content)
     {
-      string namespacePath = namespaceName.Replace('.', Path.DirectorySeparatorChar);
-      string fullPath = Path.Combine(outputPath, namespacePath, "Generated");
+      string filePath = GetOutputFilePath(outputPath, namespaceName, systemName);
+      string fullPath = Path.GetDirectoryName(filePath);
 
       if (!Directory.Exists(fullPath)) {
         Directory.CreateDirectory(fullPath);
       }
 
-      string filePath = Path.Combine(fullPath, $"{systemName}.cs");
       File.WriteAllText(filePath, content);
 
       if (verboseLogging)
