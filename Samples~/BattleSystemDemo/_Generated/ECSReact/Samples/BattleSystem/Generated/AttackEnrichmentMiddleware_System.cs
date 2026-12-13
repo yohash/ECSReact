@@ -18,6 +18,7 @@ namespace ECSReact.Samples.BattleSystem
   /// Action: ECSReact.Samples.BattleSystem.AttackAction
   /// </summary>
   [UpdateInGroup(typeof(MiddlewareSystemGroup))]
+  [UpdateAfter(typeof(global::ECSReact.Samples.BattleSystem.AddCharacterMiddleware_System))]
   [BurstCompile]
   public partial struct AttackEnrichmentMiddleware_System : ISystem
   {

@@ -28,6 +28,9 @@ namespace ECSReact.Core
     /// <summary>
     /// Execution order within the reducer group.
     /// Lower values execute first.
+    /// The generator emits [UpdateAfter] on this system for every system with the
+    /// next lower Order in the same group and lane, across namespaces. Systems with
+    /// equal Order are not ordered against each other. Regenerate after changing it.
     /// Default: 0
     /// </summary>
     public int Order { get; set; } = 0;
