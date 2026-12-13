@@ -299,6 +299,26 @@ namespace ECSReact.Tests.Editor
     }
 
     [Test]
+    public void KeptSystemMissingAnEdgeToALowerOrder_IsReported()
+    {
+      // B.Mid was compiled before A.Zero existed, or before its Order was raised to 15.
+      var plan = SystemOrderPlanner.Plan(new[] { S("A.Zero_System", 0), Compiled("B.Mid_System", 15) });
+
+      Assert.That(plan.Warnings.Count(w => w.Contains("B.Mid_System") && w.Contains("out of date") && w.Contains("A.Zero_System")),
+        Is.EqualTo(1), string.Join("\n", plan.Warnings));
+    }
+
+    [Test]
+    public void KeptSystemThatCannotReferenceTheLowerSystem_IsNotReported()
+    {
+      var plan = SystemOrderPlanner.Plan(
+        new[] { S("App.Zero_System", 0), Compiled("Lib.Mid_System", 15) },
+        canReference: (dependent, predecessor) => dependent.FullName != "Lib.Mid_System");
+
+      Assert.That(plan.Warnings, Has.None.Contains("Lib.Mid_System"));
+    }
+
+    [Test]
     public void UpToDateCompiledEdges_AreNotReported()
     {
       var plan = SystemOrderPlanner.Plan(new[]

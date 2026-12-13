@@ -169,6 +169,37 @@ namespace ECSReact.Editor.CodeGeneration
         if (targets.Count > 0)
           plan.PredecessorsByFullName[dependent.FullName] = targets.OrderBy(t => t, StringComparer.Ordinal).ToList();
       }
+
+      ReportUnderOrderedKeptSystems(groupName, members, edges, canReference, plan);
+    }
+
+    /// <summary>
+    /// A compiled system kept as it is that doesn't run after some lower-Order system it could
+    /// reference: its Order was raised, or a lower system was added, since it was generated. Not a
+    /// cycle risk, but the Order is not honoured until its namespace is regenerated.
+    /// </summary>
+    private static void ReportUnderOrderedKeptSystems(
+      string groupName,
+      List<OrderedSystem> members,
+      Dictionary<string, List<string>> edges,
+      Func<OrderedSystem, OrderedSystem, bool> canReference,
+      OrderingPlan plan)
+    {
+      foreach (var kept in members.Where(s => s.Available && !s.Generated).OrderBy(s => s.FullName, StringComparer.Ordinal)) {
+        var missed = members
+          .Where(s => s.Available && s.Order < kept.Order)
+          .Where(s => !Reaches(edges, kept.FullName, s.FullName))
+          .Where(s => canReference == null || canReference(kept, s))
+          .OrderBy(s => s.FullName, StringComparer.Ordinal)
+          .Select(s => s.FullName)
+          .ToList();
+        if (missed.Count == 0)
+          continue;
+
+        plan.Warnings.Add(
+          $"[ECSReact] {kept.FullName} (Order = {kept.Order}) is out of date: it does not run after " +
+          $"{string.Join(", ", missed)} (lower Order in {groupName}). Regenerate its namespace (or every namespace) to update it.");
+      }
     }
 
     /// <summary>True if <paramref name="to"/> is reachable from <paramref name="from"/> along UpdateAfter edges.</summary>
