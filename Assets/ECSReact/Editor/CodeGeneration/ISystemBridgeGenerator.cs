@@ -314,7 +314,7 @@ namespace ECSReact.Editor.CodeGeneration
 
       List<string> generatedFiles = new List<string>();
       GenerateISystemBridgeCode(selectedNamespaces, ref generatedFiles);
-      int generatedCount = generatedFiles.Count;
+      int generatedCount = generatedFiles.Count(f => !f.EndsWith(OrderingFileName + ".cs"));
 
       AssetDatabase.Refresh();
 
@@ -327,20 +327,40 @@ namespace ECSReact.Editor.CodeGeneration
         $"Files created:\n• {fileList}", "OK");
     }
 
+    /// <summary>File, per namespace, that holds the [UpdateAfter] attributes planned from Order values.</summary>
+    public const string OrderingFileName = "SystemOrdering.Generated";
+
     /// <summary>
-    /// Generates the ISystem bridges for the selected systems of every given namespace in one run.
-    /// Ordering ([UpdateAfter] from Order values) is planned across every discovered system in every
-    /// namespace, so call this once with all namespaces rather than once per namespace.
+    /// Generates the ISystem bridges for the selected systems of every given namespace in one run,
+    /// plus one ordering file per namespace with the [UpdateAfter] attributes planned from Order
+    /// values. Ordering is planned across every discovered system in every namespace, so call this
+    /// once with all namespaces rather than once per namespace.
+    ///
+    /// When scripts don't compile, the loaded types may describe systems that no longer exist, so
+    /// nothing is generated: the ordering files under the output path are removed instead. That
+    /// clears a compile error caused by an ordering reference to a removed or renamed system; the
+    /// next generation after a successful compile restores the order.
     /// </summary>
     public void GenerateISystemBridgeCode(IEnumerable<NamespaceGroup> namespaces, ref List<string> generatedFiles)
     {
+      if (EditorUtility.scriptCompilationFailed) {
+        int removed = RemoveOrderingFiles(outputPath);
+        Debug.LogWarning(
+          $"[ECSReact] Scripts don't compile, so the loaded types may be out of date. Generated nothing and removed " +
+          $"{removed} ordering file(s) ({OrderingFileName}.cs) under {outputPath}. Fix any other errors, then generate " +
+          "again to restore execution order.");
+        return;
+      }
+
       var namespaceList = namespaces.Where(n => n != null).ToList();
-      var plan = PlanOrdering(namespaceList);
-      foreach (var warning in plan.Warnings)
+      var run = PlanOrdering(namespaceList);
+      foreach (var warning in run.Plan.Warnings)
         Debug.LogWarning(warning);
 
-      foreach (var namespaceGroup in namespaceList)
-        GenerateNamespace(namespaceGroup, plan, ref generatedFiles);
+      foreach (var namespaceGroup in namespaceList) {
+        if (GenerateNamespace(namespaceGroup, ref generatedFiles))
+          WriteOrderingFile(namespaceGroup.namespaceName, run, ref generatedFiles);
+      }
     }
 
     /// <summary>
@@ -353,27 +373,81 @@ namespace ECSReact.Editor.CodeGeneration
       GenerateISystemBridgeCode(new[] { namespaceGroup }, ref generatedFiles);
     }
 
-    private void GenerateNamespace(NamespaceGroup namespaceGroup, OrderingPlan plan, ref List<string> generatedFiles)
+    private bool GenerateNamespace(NamespaceGroup namespaceGroup, ref List<string> generatedFiles)
     {
       var selectedReducers = namespaceGroup.reducers.Where(r => r.shouldGenerate).ToList();
       var selectedMiddleware = namespaceGroup.middleware.Where(m => m.shouldGenerate).ToList();
 
       if (selectedReducers.Count == 0 && selectedMiddleware.Count == 0) {
         Debug.LogWarning($"No systems selected for generation in namespace {namespaceGroup.namespaceName}");
-        return;
+        return false;
       }
 
       foreach (var reducer in selectedReducers) {
-        var after = plan.PredecessorsOf(BridgeSystemDiscovery.SystemFullName(reducer));
-        WriteGeneratedFile(reducer.namespaceName, reducer.systemName, BuildReducerSource(reducer, after, generateXmlDocs));
+        WriteGeneratedFile(reducer.namespaceName, reducer.systemName, BuildReducerSource(reducer, generateXmlDocs));
         generatedFiles.Add(GetOutputFilePath(outputPath, reducer.namespaceName, reducer.systemName));
       }
 
       foreach (var middleware in selectedMiddleware) {
-        var after = plan.PredecessorsOf(BridgeSystemDiscovery.SystemFullName(middleware));
-        WriteGeneratedFile(middleware.namespaceName, middleware.systemName, BuildMiddlewareSource(middleware, after, generateXmlDocs));
+        WriteGeneratedFile(middleware.namespaceName, middleware.systemName, BuildMiddlewareSource(middleware, generateXmlDocs));
         generatedFiles.Add(GetOutputFilePath(outputPath, middleware.namespaceName, middleware.systemName));
       }
+
+      return true;
+    }
+
+    /// <summary>
+    /// Writes the namespace's ordering file: planned edges for the systems generated in this run, and
+    /// the compiled edges of its other compiled systems, which the rewrite must keep. A namespace
+    /// with no edges gets no file (an existing one is deleted), so all-Order-0 output is unchanged.
+    /// </summary>
+    private void WriteOrderingFile(string namespaceName, OrderingRun run, ref List<string> generatedFiles)
+    {
+      var entries = new List<OrderingEntry>();
+      foreach (var system in run.Systems) {
+        var info = run.Infos[system.FullName];
+        if (info.ns != namespaceName)
+          continue;
+
+        IReadOnlyList<string> after = system.Generated
+          ? run.Plan.PredecessorsOf(system.FullName)
+          : system.Available ? system.ExistingAfter : null;
+        if (after == null || after.Count == 0)
+          continue;
+
+        entries.Add(new OrderingEntry { SystemName = info.systemName, Group = system.Group, Order = system.Order, After = after });
+      }
+
+      string filePath = GetOutputFilePath(outputPath, namespaceName, OrderingFileName);
+      if (entries.Count == 0) {
+        DeleteWithMeta(filePath);
+        return;
+      }
+
+      WriteGeneratedFile(namespaceName, OrderingFileName, BuildOrderingSource(namespaceName, entries));
+      generatedFiles.Add(filePath);
+    }
+
+    /// <summary>Deletes every ordering file under <paramref name="root"/>. Returns how many were deleted.</summary>
+    private static int RemoveOrderingFiles(string root)
+    {
+      if (string.IsNullOrEmpty(root) || !Directory.Exists(root))
+        return 0;
+
+      int count = 0;
+      foreach (var file in Directory.GetFiles(root, OrderingFileName + ".cs", SearchOption.AllDirectories)) {
+        DeleteWithMeta(file);
+        count++;
+      }
+      return count;
+    }
+
+    private static void DeleteWithMeta(string filePath)
+    {
+      if (File.Exists(filePath))
+        File.Delete(filePath);
+      if (File.Exists(filePath + ".meta"))
+        File.Delete(filePath + ".meta");
     }
 
     // ───────────────────────────── Ordering (issue #14) ─────────────────────────────
@@ -384,7 +458,14 @@ namespace ECSReact.Editor.CodeGeneration
     /// generated system type is already compiled; an edge is kept only if the dependent's output
     /// assembly can reference the predecessor's assembly.
     /// </summary>
-    private OrderingPlan PlanOrdering(List<NamespaceGroup> toGenerate)
+    private sealed class OrderingRun
+    {
+      public OrderingPlan Plan;
+      public List<OrderedSystem> Systems;
+      public Dictionary<string, (string ns, string systemName, string group, int order)> Infos;
+    }
+
+    private OrderingRun PlanOrdering(List<NamespaceGroup> toGenerate)
     {
       var generatedNow = new HashSet<string>(StringComparer.Ordinal);
       var infos = new Dictionary<string, (string ns, string systemName, string group, int order)>(StringComparer.Ordinal);
@@ -442,7 +523,7 @@ namespace ECSReact.Editor.CodeGeneration
 
       // Only systems with a non-default ordering need any of the assembly work below.
       if (systems.Select(s => s.Order).Distinct().Count() <= 1)
-        return SystemOrderPlanner.Plan(systems);
+        return new OrderingRun { Plan = SystemOrderPlanner.Plan(systems), Systems = systems, Infos = infos };
 
       var references = BuildAssemblyReferenceMap();
 
@@ -468,7 +549,7 @@ namespace ECSReact.Editor.CodeGeneration
         return referenced.Contains(to);
       }
 
-      return SystemOrderPlanner.Plan(systems, CanReference);
+      return new OrderingRun { Plan = SystemOrderPlanner.Plan(systems, CanReference), Systems = systems, Infos = infos };
     }
 
     /// <summary>Fully qualified names of the systems in <paramref name="system"/>'s [UpdateAfter] attributes.</summary>
@@ -537,21 +618,50 @@ namespace ECSReact.Editor.CodeGeneration
       return Path.Combine(outputPath, namespacePath, "Generated", $"{systemName}.cs");
     }
 
-    /// <summary>[UpdateAfter] lines for the systems a generated system must run after (issue #14).</summary>
-    private static void AppendUpdateAfter(StringBuilder sb, IReadOnlyList<string> after)
+    /// <summary>
+    /// Source of a namespace's ordering file: a partial declaration of each generated system that
+    /// carries only its [UpdateAfter] attributes (issue #14). The bridges themselves carry no
+    /// ordering, so a broken reference here is fixed by deleting this one file.
+    /// </summary>
+    public static string BuildOrderingSource(string namespaceName, IEnumerable<OrderingEntry> entries)
     {
-      if (after == null)
-        return;
-      foreach (var predecessor in after)
-        sb.AppendLine($"  [UpdateAfter(typeof(global::{predecessor}))]");
+      var sb = new StringBuilder();
+      sb.AppendLine("// <auto-generated>");
+      sb.AppendLine("// Generated by ECSReact ISystem Bridge Generator");
+      sb.AppendLine("// Execution order from [Reducer(Order = ...)] / [Middleware(Order = ...)]");
+      sb.AppendLine("// Do not modify this file directly - changes will be lost on regeneration");
+      sb.AppendLine("// If scripts stop compiling after a system was removed or renamed, delete this file and generate again");
+      sb.AppendLine("// </auto-generated>");
+      sb.AppendLine();
+      sb.AppendLine("using Unity.Entities;");
+      sb.AppendLine();
+      sb.AppendLine($"namespace {namespaceName}");
+      sb.AppendLine("{");
+
+      bool first = true;
+      foreach (var entry in entries
+        .OrderBy(e => e.Group, StringComparer.Ordinal)
+        .ThenBy(e => e.Order)
+        .ThenBy(e => e.SystemName, StringComparer.Ordinal)) {
+        if (!first)
+          sb.AppendLine();
+        first = false;
+
+        sb.AppendLine($"  // {entry.Group}, Order = {entry.Order}");
+        foreach (var predecessor in entry.After.OrderBy(a => a, StringComparer.Ordinal))
+          sb.AppendLine($"  [UpdateAfter(typeof(global::{predecessor}))]");
+        sb.AppendLine($"  public partial struct {entry.SystemName} {{ }}");
+      }
+
+      sb.AppendLine("}");
+      return sb.ToString();
     }
 
     /// <summary>Tag component that action entities carry in the given lane.</summary>
     private static string LaneTag(bool isFixedLane) => isFixedLane ? "FixedActionTag" : "ActionTag";
 
     /// <summary>Source of the ISystem bridge for <paramref name="reducer"/>.</summary>
-    /// <param name="after">Fully qualified systems to emit [UpdateAfter] for (from Order values).</param>
-    public static string BuildReducerSource(ReducerInfo reducer, IReadOnlyList<string> after, bool generateXmlDocs)
+    public static string BuildReducerSource(ReducerInfo reducer, bool generateXmlDocs)
     {
       var sb = new StringBuilder();
 
@@ -585,7 +695,6 @@ namespace ECSReact.Editor.CodeGeneration
       sb.AppendLine(reducer.isFixedLane
         ? "  [UpdateInGroup(typeof(FixedReducerSystemGroup))]"
         : "  [UpdateInGroup(typeof(ReducerSystemGroup))]");
-      AppendUpdateAfter(sb, after);
       if (!reducer.disableBurst)
         sb.AppendLine("  [BurstCompile]");
       sb.AppendLine($"  public partial struct {reducer.systemName} : ISystem");
@@ -673,8 +782,7 @@ namespace ECSReact.Editor.CodeGeneration
     }
 
     /// <summary>Source of the ISystem bridge for <paramref name="middleware"/>.</summary>
-    /// <param name="after">Fully qualified systems to emit [UpdateAfter] for (from Order values).</param>
-    public static string BuildMiddlewareSource(MiddlewareInfo middleware, IReadOnlyList<string> after, bool generateXmlDocs)
+    public static string BuildMiddlewareSource(MiddlewareInfo middleware, bool generateXmlDocs)
     {
       var sb = new StringBuilder();
 
@@ -707,7 +815,6 @@ namespace ECSReact.Editor.CodeGeneration
       sb.AppendLine(middleware.isFixedLane
         ? "  [UpdateInGroup(typeof(FixedMiddlewareSystemGroup))]"
         : "  [UpdateInGroup(typeof(MiddlewareSystemGroup))]");
-      AppendUpdateAfter(sb, after);
       if (!middleware.disableBurst)
         sb.AppendLine("  [BurstCompile]");  // System-level Burst (for OnCreate)
       sb.AppendLine($"  public partial struct {middleware.systemName} : ISystem");

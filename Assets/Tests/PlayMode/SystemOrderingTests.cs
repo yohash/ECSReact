@@ -4,11 +4,12 @@ using NUnit.Framework;
 using Unity.Entities;
 using ECSReact.Core;
 
-// Issue #14 fixtures: systems declared with exactly the attributes ISystemBridgeGenerator emits for
-// [Middleware(Order = ...)] / [Reducer(Order = ...)]: [UpdateInGroup] plus a global::-qualified
-// [UpdateAfter] for every system in the next lower Order tier. Names are chosen so that sorting
-// by name would give the wrong order, and one Order = 0 system lives in another namespace.
-// Every system is [DisableAutoCreation] so it only runs in the test world.
+// Issue #14 fixtures, in the shape ISystemBridgeGenerator emits for [Middleware(Order = ...)] /
+// [Reducer(Order = ...)]: each bridge carries only [UpdateInGroup], and a separate partial
+// declaration (as in SystemOrdering.Generated.cs) carries the global::-qualified [UpdateAfter]
+// attributes. This checks that Entities merges attributes across the partial declarations.
+// Names are chosen so that sorting by name would give the wrong order, and one Order = 0 system
+// lives in another namespace. Every system is [DisableAutoCreation] so it only runs in the test world.
 namespace ECSReact.Tests.OrderingOther
 {
   /// <summary>Order = 0, frame-lane middleware, in another namespace.</summary>
@@ -39,11 +40,9 @@ namespace ECSReact.Tests
     public void OnUpdate(ref SystemState state) => OrderingLog.Record(nameof(MmmOrderZeroMiddleware_System));
   }
 
-  /// <summary>Order = 10: after every Order = 0 system, in both namespaces.</summary>
+  /// <summary>Order = 10: after every Order = 0 system, in both namespaces (see the ordering partials below).</summary>
   [DisableAutoCreation]
   [UpdateInGroup(typeof(MiddlewareSystemGroup))]
-  [UpdateAfter(typeof(global::ECSReact.Tests.MmmOrderZeroMiddleware_System))]
-  [UpdateAfter(typeof(global::ECSReact.Tests.OrderingOther.ZzzOrderZeroMiddleware_System))]
   public partial struct BbbOrderTenMiddleware_System : ISystem
   {
     public void OnUpdate(ref SystemState state) => OrderingLog.Record(nameof(BbbOrderTenMiddleware_System));
@@ -52,7 +51,6 @@ namespace ECSReact.Tests
   /// <summary>Order = 20: after the Order = 10 tier only.</summary>
   [DisableAutoCreation]
   [UpdateInGroup(typeof(MiddlewareSystemGroup))]
-  [UpdateAfter(typeof(global::ECSReact.Tests.BbbOrderTenMiddleware_System))]
   public partial struct AaaOrderTwentyMiddleware_System : ISystem
   {
     public void OnUpdate(ref SystemState state) => OrderingLog.Record(nameof(AaaOrderTwentyMiddleware_System));
@@ -71,11 +69,25 @@ namespace ECSReact.Tests
   /// <summary>Order = 5, fixed-lane reducer.</summary>
   [DisableAutoCreation]
   [UpdateInGroup(typeof(FixedReducerSystemGroup))]
-  [UpdateAfter(typeof(global::ECSReact.Tests.ZzzOrderZeroFixedReducer_System))]
   public partial struct AaaOrderFiveFixedReducer_System : ISystem
   {
     public void OnUpdate(ref SystemState state) => OrderingLog.Record(nameof(AaaOrderFiveFixedReducer_System));
   }
+
+  // ───────────── Ordering partials, as in SystemOrdering.Generated.cs ─────────────
+
+  // MiddlewareSystemGroup, Order = 10
+  [UpdateAfter(typeof(global::ECSReact.Tests.MmmOrderZeroMiddleware_System))]
+  [UpdateAfter(typeof(global::ECSReact.Tests.OrderingOther.ZzzOrderZeroMiddleware_System))]
+  public partial struct BbbOrderTenMiddleware_System { }
+
+  // MiddlewareSystemGroup, Order = 20
+  [UpdateAfter(typeof(global::ECSReact.Tests.BbbOrderTenMiddleware_System))]
+  public partial struct AaaOrderTwentyMiddleware_System { }
+
+  // FixedReducerSystemGroup, Order = 5
+  [UpdateAfter(typeof(global::ECSReact.Tests.ZzzOrderZeroFixedReducer_System))]
+  public partial struct AaaOrderFiveFixedReducer_System { }
 
   /// <summary>
   /// Issue #14: the [UpdateAfter] attributes ISystemBridgeGenerator emits from Order values make
@@ -86,6 +98,9 @@ namespace ECSReact.Tests
     private static readonly Type[] PipelineTypes =
     {
       typeof(BeginInitializationEntityCommandBufferSystem),
+      // FixedStepSimulationSystemGroup is [UpdateAfter] this system; without it Entities logs
+      // "Ignoring invalid [UpdateAfter]" for every world these tests create.
+      typeof(BeginSimulationEntityCommandBufferSystem),
       typeof(FixedStepSimulationSystemGroup),
       typeof(EndFixedStepSimulationEntityCommandBufferSystem),
 

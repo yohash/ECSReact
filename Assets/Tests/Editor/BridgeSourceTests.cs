@@ -7,9 +7,9 @@ using ECSReact.Editor.CodeGeneration;
 namespace ECSReact.Tests.Editor
 {
   /// <summary>
-  /// Issue #14: the generated source carries [UpdateAfter] for lower Order tiers, and is unchanged
-  /// when a system has no predecessors. The golden files are the BattleSystem sample's committed
-  /// generated systems.
+  /// Issue #14: bridges are unchanged from 0.3.0 whatever their Order; the [UpdateAfter] attributes
+  /// go into one ordering file per namespace. The golden files are the BattleSystem sample's
+  /// committed generated code.
   /// </summary>
   public class BridgeSourceTests
   {
@@ -64,7 +64,7 @@ namespace ECSReact.Tests.Editor
     public void Reducer_WithoutPredecessors_MatchesCommittedOutput()
     {
       string source = ISystemBridgeGenerator.BuildReducerSource(
-        Reducer("TurnOrderReducer", "BattleState", "InitializeTurnOrderAction"), Array.Empty<string>(), true);
+        Reducer("TurnOrderReducer", "BattleState", "InitializeTurnOrderAction"), true);
 
       Assert.AreEqual(Golden("TurnOrderReducer_System"), Normalize(source));
     }
@@ -73,7 +73,7 @@ namespace ECSReact.Tests.Editor
     public void FixedLaneReducer_WithoutPredecessors_MatchesCommittedOutput()
     {
       string source = ISystemBridgeGenerator.BuildReducerSource(
-        Reducer("TurnClockReducer", "BattleState", "TurnClockTickAction", fixedLane: true), null, true);
+        Reducer("TurnClockReducer", "BattleState", "TurnClockTickAction", fixedLane: true), true);
 
       Assert.AreEqual(Golden("TurnClockReducer_System"), Normalize(source));
     }
@@ -82,66 +82,82 @@ namespace ECSReact.Tests.Editor
     public void Middleware_WithoutPredecessors_MatchesCommittedOutput()
     {
       string source = ISystemBridgeGenerator.BuildMiddlewareSource(
-        Middleware("NextTurnMiddleware", "ReadyForNextTurn"), Array.Empty<string>(), true);
+        Middleware("NextTurnMiddleware", "ReadyForNextTurn"), true);
 
       Assert.AreEqual(Golden("NextTurnMiddleware_System"), Normalize(source));
     }
 
     [Test]
-    public void WithoutPredecessors_NoUpdateAfterIsEmitted()
+    public void Bridges_NeverCarryOrdering()
     {
-      string reducer = ISystemBridgeGenerator.BuildReducerSource(Reducer("R", "S", "A"), null, true);
-      string middleware = ISystemBridgeGenerator.BuildMiddlewareSource(Middleware("M", "A"), null, false);
+      string reducer = ISystemBridgeGenerator.BuildReducerSource(Reducer("R", "S", "A"), true);
+      string middleware = ISystemBridgeGenerator.BuildMiddlewareSource(Middleware("M", "A", order: 20), false);
 
       StringAssert.DoesNotContain("UpdateAfter", reducer);
       StringAssert.DoesNotContain("UpdateAfter", middleware);
     }
 
-    // ─────────────── Order != 0: the sample's ordered middleware ───────────────
+    // ─────────────── Order != 0: bridges unchanged, ordering file ───────────────
 
     [Test]
-    public void Order10Middleware_MatchesCommittedOutput()
+    public void Order10And20Middleware_BridgesMatchCommittedOutput()
     {
-      var predecessors = new[]
+      Assert.AreEqual(Golden("AddCharacterMiddleware_System"), Normalize(ISystemBridgeGenerator.BuildMiddlewareSource(
+        Middleware("AddCharacterMiddleware", "AddCharacterAction", order: 10, disableBurst: true), true)));
+      Assert.AreEqual(Golden("AttackEnrichmentMiddleware_System"), Normalize(ISystemBridgeGenerator.BuildMiddlewareSource(
+        Middleware("AttackEnrichmentMiddleware", "AttackAction", order: 20), true)));
+    }
+
+    [Test]
+    public void OrderingFile_MatchesCommittedOutput()
+    {
+      var entries = new[]
       {
-        SampleNamespace + ".ActionSelectionLoggingMiddleware_System",
-        SampleNamespace + ".AttackLoggingMiddleware_System",
-        SampleNamespace + ".EndBattleMiddleware_System",
-        SampleNamespace + ".EnemyTurnDetectionMiddleware_System",
-        SampleNamespace + ".NextTurnMiddleware_System",
-        SampleNamespace + ".SaveBattleMiddleware_System",
-        SampleNamespace + ".TurnChangeLoggingMiddleware_System",
+        // Deliberately out of order: the builder sorts by group, Order, name and predecessor.
+        new OrderingEntry
+        {
+          SystemName = "AttackEnrichmentMiddleware_System", Group = BridgeSystemDiscovery.MiddlewareGroup, Order = 20,
+          After = new[] { SampleNamespace + ".AddCharacterMiddleware_System" }
+        },
+        new OrderingEntry
+        {
+          SystemName = "AddCharacterMiddleware_System", Group = BridgeSystemDiscovery.MiddlewareGroup, Order = 10,
+          After = new[]
+          {
+            SampleNamespace + ".TurnChangeLoggingMiddleware_System",
+            SampleNamespace + ".ActionSelectionLoggingMiddleware_System",
+            SampleNamespace + ".AttackLoggingMiddleware_System",
+            SampleNamespace + ".EndBattleMiddleware_System",
+            SampleNamespace + ".EnemyTurnDetectionMiddleware_System",
+            SampleNamespace + ".NextTurnMiddleware_System",
+            SampleNamespace + ".SaveBattleMiddleware_System",
+          }
+        },
       };
 
-      string source = ISystemBridgeGenerator.BuildMiddlewareSource(
-        Middleware("AddCharacterMiddleware", "AddCharacterAction", order: 10, disableBurst: true), predecessors, true);
-
-      Assert.AreEqual(Golden("AddCharacterMiddleware_System"), Normalize(source));
+      Assert.AreEqual(Golden(ISystemBridgeGenerator.OrderingFileName),
+        Normalize(ISystemBridgeGenerator.BuildOrderingSource(SampleNamespace, entries)));
     }
 
     [Test]
-    public void Order20Middleware_MatchesCommittedOutput()
+    public void OrderingFile_DeclaresGlobalQualifiedPartials()
     {
-      string source = ISystemBridgeGenerator.BuildMiddlewareSource(
-        Middleware("AttackEnrichmentMiddleware", "AttackAction", order: 20),
-        new[] { SampleNamespace + ".AddCharacterMiddleware_System" }, true);
-
-      Assert.AreEqual(Golden("AttackEnrichmentMiddleware_System"), Normalize(source));
-    }
-
-    [Test]
-    public void UpdateAfter_IsGlobalQualified_AndFollowsUpdateInGroup()
-    {
-      string source = Normalize(ISystemBridgeGenerator.BuildReducerSource(
-        Reducer("R", "S", "A", fixedLane: true), new[] { "Other.Namespace.Low_System", "Mine.Low_System" }, false));
+      string source = Normalize(ISystemBridgeGenerator.BuildOrderingSource("Mine", new[]
+      {
+        new OrderingEntry
+        {
+          SystemName = "R_System", Group = BridgeSystemDiscovery.FixedReducerGroup, Order = 3,
+          After = new[] { "Other.Namespace.Low_System", "Mine.Low_System" }
+        },
+      }));
 
       string expected =
-        "  [UpdateInGroup(typeof(FixedReducerSystemGroup))]\n" +
-        "  [UpdateAfter(typeof(global::Other.Namespace.Low_System))]\n" +
+        "  // FixedReducerSystemGroup, Order = 3\n" +
         "  [UpdateAfter(typeof(global::Mine.Low_System))]\n" +
-        "  [BurstCompile]\n" +
-        "  public partial struct R_System : ISystem\n";
+        "  [UpdateAfter(typeof(global::Other.Namespace.Low_System))]\n" +
+        "  public partial struct R_System { }\n";
       StringAssert.Contains(expected, source);
+      StringAssert.Contains("namespace Mine\n", source);
     }
 
     // ─────────────── Lanes and groups ───────────────

@@ -331,13 +331,17 @@ Then regenerate (*ECS React → Auto Generate All*): generated state change noti
 
 0.4.0 makes `Order` on `[Reducer]` and `[Middleware]` work: generated systems now run after every lower-`Order` system in their update group. See [API: Execution order](API.md#execution-order-order).
 
+If your project follows the `upm` branch without pinning a tag or lock hash, the next package resolve picks up 0.4.0. Pin `#v0.3.0` if you aren't ready to upgrade.
+
 1. **If no system sets `Order`, nothing changes.** With every system at the default `Order = 0` the generated code is identical to 0.3.0, so you don't need to regenerate.
 
-2. **If any system sets `Order`, regenerate every namespace** (*ECS React → Auto Generate All*, all namespaces selected). Generated files now carry `[UpdateAfter]` attributes, so regenerating only some namespaces leaves the others unordered. The generator warns about any file it finds out of date.
+2. **Audit your existing `Order` values before regenerating.** In 0.3.x `Order` had no effect, so values may have been set without care. From 0.4.0 they apply across *all* middleware (or all reducers) in the same lane, not just those for the same action. For example, every `Order = 10` middleware will run after every `Order = 5` middleware, whatever their actions.
 
-3. **Check the console after generating.** Warnings starting `[ECSReact]` name systems that can't be ordered: a system that isn't generated or compiled, or one in an assembly the dependent can't reference, such as an asmdef that would need to reference `Assembly-CSharp`. Move those systems into an assembly that can reference the other, or accept that they aren't ordered against each other.
+3. **Regenerate every namespace** (*ECS React → Auto Generate All*, all namespaces selected). Each namespace with ordered systems gets a `SystemOrdering.Generated.cs` next to its generated systems; the systems themselves don't change.
 
-4. **From now on, regenerate every namespace after changing an `Order` value, or after removing or renaming a `[Reducer]` / `[Middleware]` or deleting an imported sample.** Generated files reference systems in other namespaces, so a stale file can contradict the new order or fail to compile.
+4. **Check the console after generating.** Warnings starting `[ECSReact]` name systems that can't be ordered: a system that isn't generated or compiled, or one in an assembly the dependent can't reference, such as an asmdef that would need to reference `Assembly-CSharp`. Move those systems into an assembly that can reference the other, or accept that they aren't ordered against each other.
+
+5. **From now on, regenerate every namespace after changing an `Order` value, or after removing or renaming a `[Reducer]` / `[Middleware]` or deleting an imported sample.** If scripts stop compiling because an ordering file still references a removed system, run the generator once: it removes the ordering files while scripts don't compile, then generate again after the next successful compile.
 
 ## Next
 

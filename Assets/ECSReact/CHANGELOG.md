@@ -11,13 +11,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ###### `ISystemBridgeGenerator.GenerateISystemBridgeCode(namespaces, ref files)`
 
-Generates the ISystem bridges for several namespaces in one run, planning `Order` across all of them. `Auto Generate All` uses it. `GenerateISystemBridgeCodeForNamespace` still works. `BuildReducerSource` / `BuildMiddlewareSource` (now `public static`, returning the source) and `CompiledUpdateAfterTargets` are public for tooling and tests.
+Generates the ISystem bridges for several namespaces in one run, planning `Order` across all of them. `Auto Generate All` uses it. `GenerateISystemBridgeCodeForNamespace` still works. `BuildReducerSource` / `BuildMiddlewareSource` (now `public static`, returning the source), `BuildOrderingSource`, `OrderingFileName` and `CompiledUpdateAfterTargets` are public for tooling and tests.
 
 ### Fixed
 
 ###### `Order` on `[Reducer]` and `[Middleware]` now sets execution order (#14)
 
-`Order` was documented as "lower values execute first" but the ISystem bridge generator never emitted any ordering, so systems in a group ran in whatever order Entities picked. Generated systems now get `[UpdateAfter(typeof(global::...))]` so that each runs after every lower-`Order` system in the same update group (frame and fixed lanes, middleware and reducers, ordered separately), across all namespaces and assemblies that can reference each other. Systems with the default `Order = 0` get no new attributes, so projects that don't set `Order` see no change in generated code. Systems that can't be referenced (not generated and not compiled, or in an assembly the dependent can't reference) are skipped with a console warning. Generated files kept from an earlier run are checked: an out-of-date file is reported, and no attribute that would close an update cycle with it is emitted. Regenerate every namespace after upgrading if you use `Order`, and after changing an `Order` value or removing a system. See *API: Execution order* and *Setup: Upgrading to 0.4.0*.
+`Order` was documented as "lower values execute first" but the ISystem bridge generator never emitted any ordering, so systems in a group ran in whatever order Entities picked. Each generated system now runs after every lower-`Order` system in the same update group (frame and fixed lanes, middleware and reducers, ordered separately), across all namespaces and assemblies that can reference each other.
+
+The `[UpdateAfter(typeof(global::...))]` attributes go into one new file per namespace, `SystemOrdering.Generated.cs`, as `partial` declarations of the generated systems; the generated systems themselves are unchanged from 0.3.0. Projects that leave every system at `Order = 0` get no ordering file and no change in generated code.
+
+- **Audit existing `Order` values before regenerating.** They had no effect in 0.3.x; now they order systems across unrelated actions in the same group.
+- Systems that can't be referenced (not generated and not compiled, or in an assembly the dependent can't reference) are skipped with a console warning.
+- Generated systems kept from an earlier run are checked: an out-of-date system is reported, and no attribute that would close an update cycle with it is emitted.
+- If scripts don't compile (for example, an ordering file still references a removed system), the generator generates nothing and deletes the ordering files under its output path instead, so one run clears the error. Generate again after the next successful compile.
+
+Regenerate every namespace after upgrading if you use `Order`, and after changing an `Order` value or removing a system. See *API: Execution order* and *Setup: Upgrading to 0.4.0*.
 
 ## \[0.3.0] - 2026-11-13
 
