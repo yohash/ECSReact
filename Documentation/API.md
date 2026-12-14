@@ -183,7 +183,10 @@ StateChangeNotificationSystem<T>
 - **Missing systems:** a system that isn't generated in this run and isn't compiled yet is skipped with a console warning; higher-`Order` systems are still ordered after the lower ones that do exist.
 - **Ordering files depend on other namespaces:** an ordering file names lower-`Order` systems in other namespaces of the same assembly. So:
   - **After changing an `Order` value**, regenerate every namespace together (*ECS React > Auto Generate All Code*). Ordering files you don't regenerate keep their old attributes, and those can contradict the new order. The generator warns about every out-of-date system it finds ("… is out of date: … Regenerate its namespace"). It never emits an attribute that would close an update cycle with one; it warns instead. A cycle makes Entities throw when it sorts the group.
-  - **After removing or renaming a `[Reducer]` / `[Middleware]`**, an ordering file can still reference the removed system, and scripts stop compiling. Run the generator once: while scripts don't compile it generates nothing and deletes every `SystemOrdering.Generated.cs` under its output path, which clears that error. (You can also delete those files by hand.) Generate again after the next successful compile to restore the order.
+  - **After removing or renaming a `[Reducer]` / `[Middleware]`**, scripts stop compiling. Its own generated `*_System.cs` names the removed struct, and ordering files can name it or its system. To recover:
+    1. Delete the removed system's generated `*_System.cs` (or the whole generated folder). The generator can't do this for you.
+    2. Run the generator once. While scripts don't compile it generates nothing and deletes every `SystemOrdering.Generated.cs` under **its own** output path, which clears the ordering errors. (You can also delete those files by hand.) *Auto Generate All* always uses `Assets/_Generated/`. If you generated into another folder with the ISystem Bridge Generator window, run that window with the same output path, or delete the files there by hand.
+    3. Generate again after the next successful compile to restore the order. Ordering files of namespaces that no longer have any `[Reducer]` / `[Middleware]` are deleted then.
 
 ```csharp
 [Middleware(Order = -10)] public struct ValidateMiddleware : IMiddleware<AttackAction> { ... }  // runs first

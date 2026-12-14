@@ -341,7 +341,12 @@ If your project follows the `upm` branch without pinning a tag or lock hash, the
 
 4. **Check which assembly your systems compile into.** `Order` only orders systems in the same assembly (`Assembly-CSharp`, or one assembly definition); systems in different assemblies, including the imported samples, are not ordered against each other. If two systems in different assemblies must run in a set order, generate them into the same assembly, or place a hand-written system with `[UpdateBefore]` / `[UpdateAfter]`. Then check the console: warnings starting `[ECSReact]` name systems that are missing (not generated or compiled) or out of date.
 
-5. **From now on, regenerate every namespace after changing an `Order` value, or after removing or renaming a `[Reducer]` / `[Middleware]`.** If scripts stop compiling because an ordering file still references a removed system, run the generator once: it removes the ordering files while scripts don't compile, then generate again after the next successful compile.
+5. **From now on, regenerate every namespace after changing an `Order` value, or after removing or renaming a `[Reducer]` / `[Middleware]`.** If scripts stop compiling after you removed or renamed a system:
+   1. Delete that system's generated `*_System.cs` (or the whole generated folder).
+   2. Run the generator once, with the same output path you generated into. It removes the ordering files while scripts don't compile.
+   3. Generate again after the next successful compile.
+
+   See [API: Execution order](API.md#execution-order-order).
 
 ## Next
 

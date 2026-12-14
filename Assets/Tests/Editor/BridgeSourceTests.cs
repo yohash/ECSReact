@@ -116,12 +116,14 @@ namespace ECSReact.Tests.Editor
         // Deliberately out of order: the builder sorts by group, Order, name and predecessor.
         new OrderingEntry
         {
-          SystemName = "AttackEnrichmentMiddleware_System", Group = BridgeSystemDiscovery.MiddlewareGroup, Order = 20,
+          SystemName = "AttackEnrichmentMiddleware_System", LogicType = SampleNamespace + ".AttackEnrichmentMiddleware",
+          Group = BridgeSystemDiscovery.MiddlewareGroup, Order = 20,
           After = new[] { SampleNamespace + ".AddCharacterMiddleware_System" }
         },
         new OrderingEntry
         {
-          SystemName = "AddCharacterMiddleware_System", Group = BridgeSystemDiscovery.MiddlewareGroup, Order = 10,
+          SystemName = "AddCharacterMiddleware_System", LogicType = SampleNamespace + ".AddCharacterMiddleware",
+          Group = BridgeSystemDiscovery.MiddlewareGroup, Order = 10,
           After = new[]
           {
             SampleNamespace + ".TurnChangeLoggingMiddleware_System",
@@ -146,7 +148,7 @@ namespace ECSReact.Tests.Editor
       {
         new OrderingEntry
         {
-          SystemName = "R_System", Group = BridgeSystemDiscovery.FixedReducerGroup, Order = 3,
+          SystemName = "R_System", LogicType = "Mine.R", Group = BridgeSystemDiscovery.FixedReducerGroup, Order = 3,
           After = new[] { "Other.Namespace.Low_System", "Mine.Low_System" }
         },
       }));
@@ -155,9 +157,31 @@ namespace ECSReact.Tests.Editor
         "  // FixedReducerSystemGroup, Order = 3\n" +
         "  [UpdateAfter(typeof(global::Mine.Low_System))]\n" +
         "  [UpdateAfter(typeof(global::Other.Namespace.Low_System))]\n" +
-        "  public partial struct R_System { }\n";
+        "  public partial struct R_System\n" +
+        "  {\n" +
+        "    private static void RequiresLogic(global::Mine.R logic) { }\n" +
+        "  }\n";
       StringAssert.Contains(expected, source);
       StringAssert.Contains("namespace Mine\n", source);
+    }
+
+    [Test]
+    public void OrderingPartial_NamesTheLogicStruct_SoARemovedSystemFailsToCompile()
+    {
+      // Without a member naming the [Reducer] / [Middleware] struct, a partial left behind after
+      // the struct and its bridge are deleted compiles as a new empty struct, and [UpdateAfter]
+      // attributes pointing at it bind to a type that isn't a system (review of #18).
+      string source = Normalize(ISystemBridgeGenerator.BuildOrderingSource("Mine", new[]
+      {
+        new OrderingEntry
+        {
+          SystemName = "Foo_System", LogicType = "Mine.Foo", Group = BridgeSystemDiscovery.MiddlewareGroup, Order = 10,
+          After = new[] { "Mine.Low_System" }
+        },
+      }));
+
+      StringAssert.Contains("global::Mine.Foo", source);
+      StringAssert.DoesNotContain("public partial struct Foo_System { }", source);
     }
 
     // ─────────────── Lanes and groups ───────────────
