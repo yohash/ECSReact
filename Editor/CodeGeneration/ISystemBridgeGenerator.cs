@@ -455,8 +455,8 @@ namespace ECSReact.Editor.CodeGeneration
     /// <summary>
     /// Plans [UpdateAfter] edges from Order values across every discovered [Reducer] / [Middleware]
     /// in every namespace. A system counts as available if it is generated in this run or its
-    /// generated system type is already compiled; an edge is kept only if the dependent's output
-    /// assembly can reference the predecessor's assembly.
+    /// generated system type is already compiled. Systems are only ordered against systems that
+    /// compile into the same assembly.
     /// </summary>
     private sealed class OrderingRun
     {
@@ -494,26 +494,40 @@ namespace ECSReact.Editor.CodeGeneration
       foreach (var m in allMiddleware)
         Add(m.namespaceName, m.systemName, BridgeSystemDiscovery.GroupOf(m), m.order, false);
 
-      var compiledAssemblyByFullName = new Dictionary<string, string>(StringComparer.Ordinal);
+      // Only systems with a non-default ordering need the assembly lookups below.
+      bool anyOrder = infos.Values.Select(i => i.order).Distinct().Count() > 1;
+
       var systems = new List<OrderedSystem>();
       foreach (var kvp in infos) {
         bool generated = generatedNow.Contains(kvp.Key);
         bool available = generated;
         IReadOnlyList<string> existingAfter = null;
+        string assembly = null;
 
         var compiled = FindCompiledType(kvp.Key);
         if (compiled != null) {
-          compiledAssemblyByFullName[kvp.Key] = compiled.Assembly.GetName().Name;
           available = true;
           // A system kept as it is keeps the [UpdateAfter] edges it was compiled with.
-          if (!generated)
+          if (!generated) {
             existingAfter = CompiledUpdateAfterTargets(compiled);
+            assembly = compiled.Assembly.GetName().Name;
+          }
+        }
+
+        // Systems written in this run, and missing ones, land where their file is (or will be).
+        // If Unity can't say, fall back to where the system is compiled now, then to the default
+        // assembly for scripts outside any assembly definition.
+        if (anyOrder && assembly == null) {
+          assembly = AssemblyForScriptPath(GetOutputFilePath(outputPath, kvp.Value.ns, kvp.Value.systemName))
+            ?? compiled?.Assembly.GetName().Name
+            ?? DefaultScriptAssembly;
         }
 
         systems.Add(new OrderedSystem
         {
           FullName = kvp.Key,
           Group = kvp.Value.group,
+          Assembly = assembly,
           Order = kvp.Value.order,
           Available = available,
           Generated = generated,
@@ -521,35 +535,8 @@ namespace ECSReact.Editor.CodeGeneration
         });
       }
 
-      // Only systems with a non-default ordering need any of the assembly work below.
-      if (systems.Select(s => s.Order).Distinct().Count() <= 1)
-        return new OrderingRun { Plan = SystemOrderPlanner.Plan(systems), Systems = systems, Infos = infos };
-
-      var references = BuildAssemblyReferenceMap();
-
-      string AssemblyOf(OrderedSystem system)
-      {
-        var (ns, systemName, _, _) = infos[system.FullName];
-        if (generatedNow.Contains(system.FullName))
-          return AssemblyForScriptPath(GetOutputFilePath(outputPath, ns, systemName));
-        return compiledAssemblyByFullName.TryGetValue(system.FullName, out var name) ? name : null;
-      }
-
-      bool CanReference(OrderedSystem dependent, OrderedSystem predecessor)
-      {
-        string from = AssemblyOf(dependent);
-        string to = AssemblyOf(predecessor);
-        if (from == null || to == null || from == to)
-          return true;
-
-        // Unknown assembly (e.g. nothing compiled into it yet): assume it can, as before.
-        if (!references.TryGetValue(from, out var referenced))
-          return true;
-
-        return referenced.Contains(to);
-      }
-
-      return new OrderingRun { Plan = SystemOrderPlanner.Plan(systems, CanReference), Systems = systems, Infos = infos };
+      // Order only applies within one assembly: the plan never names a type in another assembly.
+      return new OrderingRun { Plan = SystemOrderPlanner.Plan(systems), Systems = systems, Infos = infos };
     }
 
     /// <summary>Fully qualified names of the systems in <paramref name="system"/>'s [UpdateAfter] attributes.</summary>
@@ -582,6 +569,8 @@ namespace ECSReact.Editor.CodeGeneration
       return null;
     }
 
+    private const string DefaultScriptAssembly = "Assembly-CSharp";
+
     /// <summary>Assembly name (without .dll) that Unity compiles a script at <paramref name="path"/> into.</summary>
     private static string AssemblyForScriptPath(string path)
     {
@@ -593,21 +582,6 @@ namespace ECSReact.Editor.CodeGeneration
       } catch (Exception) {
         return null;
       }
-    }
-
-    /// <summary>Direct assembly references of every assembly Unity compiles, keyed by assembly name.</summary>
-    private static Dictionary<string, HashSet<string>> BuildAssemblyReferenceMap()
-    {
-      var map = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
-      try {
-        foreach (var assembly in CompilationPipeline.GetAssemblies(AssembliesType.Editor)) {
-          map[assembly.name] = new HashSet<string>(
-            assembly.assemblyReferences.Select(a => a.name), StringComparer.Ordinal);
-        }
-      } catch (Exception) {
-        // Leave the map empty: every edge is then assumed referenceable.
-      }
-      return map;
     }
 
     // ───────────────────────────── Source generation ─────────────────────────────
