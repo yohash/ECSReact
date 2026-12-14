@@ -271,104 +271,11 @@ namespace ECSReact.Editor.CodeGeneration
 
             // Discover IReducer/IMiddleware types
             foreach (var type in types) {
-              // Find Reducers
-              var reducerAttr = type.GetCustomAttribute<ReducerAttribute>();
-              if (reducerAttr != null && type.IsValueType) {
+              if (BridgeSystemDiscovery.TryCreateReducerInfo(type, out var reducerInfo))
+                getOrCreateNamespace(reducerInfo.namespaceName, assembly, previousSelections).reducers.Add(reducerInfo);
 
-                var interfaces = type.GetInterfaces();
-                foreach (var iface in interfaces) {
-                  if (iface.IsGenericType) {
-                    var genDef = iface.GetGenericTypeDefinition();
-                    var genericArgs = iface.GetGenericArguments();
-
-                    ReducerInfo reducerInfo = null;
-
-                    if (genDef == typeof(IReducer<,>)) {
-                      reducerInfo = new ReducerInfo
-                      {
-                        structType = type,
-                        structName = type.Name,
-                        namespaceName = type.Namespace ?? "Global",
-                        stateType = genericArgs[0].Name,
-                        stateNamespaceName = genericArgs[0].Namespace ?? "Global",
-                        actionType = genericArgs[1].Name,
-                        actionNamespaceName = genericArgs[1].Namespace ?? "Global",
-                        disableBurst = reducerAttr.DisableBurst,
-                        order = reducerAttr.Order,
-                        isFixedLane = genericArgs[1].GetCustomAttribute<FixedStepActionAttribute>(false) != null,
-                        systemName = reducerAttr.SystemName ?? $"{type.Name}_System",
-                        shouldGenerate = true
-                      };
-                    }
-
-                    if (reducerInfo != null) {
-                      string namespaceName = type.Namespace ?? "Global";
-
-                      if (!discoveredNamespaces.ContainsKey(namespaceName)) {
-                        discoveredNamespaces[namespaceName] = new NamespaceGroup
-                        {
-                          namespaceName = namespaceName,
-                          includeInGeneration = previousSelections.GetValueOrDefault(
-                            namespaceName,
-                            namespaceName == "ECSReact.Core" ? false : true),
-                          assemblyName = assembly.GetName().Name
-                        };
-                      }
-
-                      discoveredNamespaces[namespaceName].reducers.Add(reducerInfo);
-                      break;
-                    }
-                  }
-                }
-              }
-
-              // Find Middleware
-              var middlewareAttr = type.GetCustomAttribute<MiddlewareAttribute>();
-              if (middlewareAttr != null && type.IsValueType) {
-                var interfaces = type.GetInterfaces();
-                foreach (var iface in interfaces) {
-                  if (iface.IsGenericType) {
-                    var genDef = iface.GetGenericTypeDefinition();
-                    var genericArgs = iface.GetGenericArguments();
-
-                    MiddlewareInfo middlewareInfo = null;
-
-                    if (genDef == typeof(IMiddleware<>)) {
-                      middlewareInfo = new MiddlewareInfo
-                      {
-                        structType = type,
-                        structName = type.Name,
-                        namespaceName = type.Namespace ?? "Global",
-                        actionType = genericArgs[0].Name,
-                        actionNamespaceName = genericArgs[0].Namespace ?? "Global",
-                        disableBurst = middlewareAttr.DisableBurst,
-                        order = middlewareAttr.Order,
-                        isFixedLane = genericArgs[0].GetCustomAttribute<FixedStepActionAttribute>(false) != null,
-                        systemName = middlewareAttr.SystemName ?? $"{type.Name}_System",
-                        shouldGenerate = true
-                      };
-                    }
-
-                    if (middlewareInfo != null) {
-                      string namespaceName = type.Namespace ?? "Global";
-
-                      if (!discoveredNamespaces.ContainsKey(namespaceName)) {
-                        discoveredNamespaces[namespaceName] = new NamespaceGroup
-                        {
-                          namespaceName = namespaceName,
-                          includeInGeneration = previousSelections.GetValueOrDefault(
-                            namespaceName,
-                            namespaceName == "ECSReact.Core" ? false : true),
-                          assemblyName = assembly.GetName().Name
-                        };
-                      }
-
-                      discoveredNamespaces[namespaceName].middleware.Add(middlewareInfo);
-                      break;
-                    }
-                  }
-                }
-              }
+              if (BridgeSystemDiscovery.TryCreateMiddlewareInfo(type, out var middlewareInfo))
+                getOrCreateNamespace(middlewareInfo.namespaceName, assembly, previousSelections).middleware.Add(middlewareInfo);
             }
 
           } catch (Exception ex) {
@@ -392,6 +299,26 @@ namespace ECSReact.Editor.CodeGeneration
         Debug.LogError($"Auto Generate All: Discovery failed - {ex.Message}");
         hasDiscovered = true; // Allow UI to show error state
       }
+    }
+
+    private NamespaceGroup getOrCreateNamespace(
+      string namespaceName,
+      System.Reflection.Assembly assembly,
+      Dictionary<string, bool> previousSelections)
+    {
+      if (!discoveredNamespaces.TryGetValue(namespaceName, out var namespaceGroup)) {
+        namespaceGroup = new NamespaceGroup
+        {
+          namespaceName = namespaceName,
+          includeInGeneration = previousSelections.GetValueOrDefault(
+            namespaceName,
+            namespaceName == "ECSReact.Core" ? false : true),
+          assemblyName = assembly.GetName().Name
+        };
+        discoveredNamespaces[namespaceName] = namespaceGroup;
+      }
+
+      return namespaceGroup;
     }
 
     private void generateAllForSelectedNamespaces(List<NamespaceGroup> selectedNamespaces)
@@ -437,14 +364,15 @@ namespace ECSReact.Editor.CodeGeneration
         AssetDatabase.Refresh();
 
         // Show results
-        string summaryMessage = "Code generation complete!\n\n";
+        bool allSucceeded = results.All(r => r.success);
+        string summaryMessage = allSucceeded ? "Code generation complete!\n\n" : "Code generation finished with problems:\n\n";
         foreach (var result in results) {
           summaryMessage += result.summary + "\n";
         }
 
-        EditorUtility.DisplayDialog("Generation Complete", summaryMessage, "OK");
+        EditorUtility.DisplayDialog(allSucceeded ? "Generation Complete" : "Generation Incomplete", summaryMessage, "OK");
 
-        Debug.Log($"Auto Generate All: Successfully generated code for {selectedNamespaces.Count} namespaces\n" +
+        Debug.Log($"Auto Generate All: {(allSucceeded ? "generated code" : "finished with problems")} for {selectedNamespaces.Count} namespaces\n" +
                   string.Join("\n", results.Select(r => r.summary)));
 
       } catch (Exception ex) {
@@ -474,8 +402,14 @@ namespace ECSReact.Editor.CodeGeneration
         var gen = new ISystemBridgeGenerator();
         var generatedFiles = new List<string>();
 
-        foreach (var ns in namespacesWithISystems) {
-          gen.GenerateISystemBridgeCodeForNamespace(ns, ref generatedFiles);
+        // One call for every namespace, so Order values are planned across all of them (issue #14).
+        if (!gen.GenerateISystemBridgeCode(namespacesWithISystems, ref generatedFiles)) {
+          return new GenerationResult
+          {
+            success = false,
+            summary = "⚠️ ISystem Bridges: Skipped, scripts don't compile. Removed the ordering files under " +
+                      $"{Constants.DEFAULT_OUTPUT_PATH} (see the Console). Fix the errors, then run Auto Generate All again."
+          };
         }
 
         int totalIReducers = namespacesWithISystems.Sum(ns => ns.IReducerCount);

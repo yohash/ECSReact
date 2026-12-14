@@ -327,6 +327,27 @@ public struct TakeDamageAction : IGameAction { public Entity target; public int 
 
 Then regenerate (*ECS React → Auto Generate All*): generated state change notification systems now use the plain attribute and run in `UINotificationSystemGroup`.
 
+## Upgrading to 0.4.0
+
+0.4.0 makes `Order` on `[Reducer]` and `[Middleware]` work: generated systems now run after every lower-`Order` system in their update group and assembly. See [API: Execution order](API.md#execution-order-order).
+
+If your project follows the `upm` branch without pinning a tag or lock hash, the next package resolve picks up 0.4.0. Pin `#v0.3.0` if you aren't ready to upgrade.
+
+1. **If no system sets `Order`, nothing changes.** With every system at the default `Order = 0` the generated code is identical to 0.3.0, so you don't need to regenerate.
+
+2. **Audit your existing `Order` values before regenerating.** In 0.3.x `Order` had no effect, so values may have been set without care. From 0.4.0 they apply across *all* middleware (or all reducers) in the same lane and assembly, not just those for the same action. For example, every `Order = 10` middleware will run after every `Order = 5` middleware, whatever their actions.
+
+3. **Regenerate every namespace** (*ECS React → Auto Generate All*, all namespaces selected). Each namespace with ordered systems gets a `SystemOrdering.Generated.cs` next to its generated systems; the systems themselves don't change.
+
+4. **Check which assembly your systems compile into.** `Order` only orders systems in the same assembly (`Assembly-CSharp`, or one assembly definition); systems in different assemblies, including the imported samples, are not ordered against each other. If two systems in different assemblies must run in a set order, generate them into the same assembly, or place a hand-written system with `[UpdateBefore]` / `[UpdateAfter]`. Then check the console: warnings starting `[ECSReact]` name systems that are missing (not generated or compiled) or out of date.
+
+5. **From now on, regenerate every namespace after changing an `Order` value, or after removing or renaming a `[Reducer]` / `[Middleware]`.** If scripts stop compiling after you removed or renamed a system:
+   1. Delete that system's generated `*_System.cs` (or the whole generated folder).
+   2. Run the generator once, with the same output path you generated into. It removes the ordering files while scripts don't compile.
+   3. Generate again after the next successful compile.
+
+   See [API: Execution order](API.md#execution-order-order).
+
 ## Next
 
 1. [Overview](Overview.md)

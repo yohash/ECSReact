@@ -5,6 +5,30 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## \[0.4.0] - 2026-12-13
+
+### Added
+
+###### `ISystemBridgeGenerator.GenerateISystemBridgeCode(namespaces, ref files)`
+
+Generates the ISystem bridges for several namespaces in one run, planning `Order` across all of them. It returns `false` when it generated nothing because scripts don't compile. `Auto Generate All` uses it. `GenerateISystemBridgeCodeForNamespace` still works. `BuildReducerSource` / `BuildMiddlewareSource` (now `public static`, returning the source), `BuildOrderingSource`, `OrderingFileName` and `CompiledUpdateAfterTargets` are public for tooling and tests.
+
+### Fixed
+
+###### `Order` on `[Reducer]` and `[Middleware]` now sets execution order (#14)
+
+`Order` was documented as "lower values execute first" but the ISystem bridge generator never emitted any ordering, so systems in a group ran in whatever order Entities picked. Each generated system now runs after every lower-`Order` system in the same update group (frame and fixed lanes, middleware and reducers, ordered separately), across all namespaces in the same assembly. Systems in different assemblies (for example, the samples' assembly definitions and your game) are not ordered against each other, so generated code never references another assembly.
+
+The `[UpdateAfter(typeof(global::...))]` attributes go into one new file per namespace, `SystemOrdering.Generated.cs`, as `partial` declarations of the generated systems; the generated systems themselves are unchanged from 0.3.0. Projects that leave every system at `Order = 0` get no ordering file and no change in generated code.
+
+- **Audit existing `Order` values before regenerating.** They had no effect in 0.3.x; now they order systems across unrelated actions in the same group.
+- Systems that aren't generated in this run and aren't compiled yet are skipped with a console warning.
+- Generated systems kept from an earlier run are checked: an out-of-date system is reported, and no attribute that would close an update cycle with it is emitted.
+- Each ordering entry names the `[Reducer]` / `[Middleware]` struct it belongs to. A leftover entry for a removed system therefore fails to compile, instead of silently declaring an empty struct.
+- If scripts don't compile, the generator generates nothing and deletes the ordering files under its output path instead. After removing or renaming a system, delete its generated `*_System.cs` too, run the generator once, then generate again after the next successful compile. Ordering files for namespaces with no systems left are deleted on the next successful generation.
+
+Regenerate every namespace after upgrading if you use `Order`, and after changing an `Order` value or removing a system. See *API: Execution order* and *Setup: Upgrading to 0.4.0*.
+
 ## \[0.3.0] - 2026-11-13
 
 ### Fixed

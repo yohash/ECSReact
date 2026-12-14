@@ -172,6 +172,28 @@ StateChangeNotificationSystem<T>
 [FixedStepAction]                                     // On an IGameAction struct: process it on the fixed step
 ```
 
+### Execution order: `Order`
+
+`Order` on `[Reducer]` and `[Middleware]` sets the order of the generated systems inside their update group. Lower values run first; the default is `0` and negative values are allowed.
+
+- **Scope:** systems are only ordered against systems in the same group, so middleware against middleware and reducers against reducers, in the same lane. Middleware always runs before reducers, and the fixed lane (`FixedMiddlewareSystemGroup`, `FixedReducerSystemGroup`) is ordered separately from the frame lane. Namespaces don't matter: `Order = 10` in one namespace runs after `Order = 0` in another.
+- **Same assembly only:** `Order` applies among generated systems that compile into the same assembly (`Assembly-CSharp`, or one assembly definition). Systems in different assemblies are not ordered against each other, whatever their `Order`, so generated code never references a type in another assembly. For example, the samples have their own assembly definitions, so their systems are not ordered against yours. To order systems against each other, generate them into the same assembly; otherwise use `[UpdateBefore]` / `[UpdateAfter]` on a hand-written system.
+- **How:** the ISystem bridge generator writes one `SystemOrdering.Generated.cs` per namespace, next to that namespace's generated systems. It holds a `partial` declaration of each ordered system that carries only `[UpdateAfter(typeof(global::...))]` attributes; the generated systems themselves are the same as in 0.3.0. Each system runs after every lower-`Order` system in its group and assembly. Usually that means one attribute per system with the next lower `Order` value, since the rest follows through them. A direct attribute is added to a lower system that isn't reached that way, for example when the middle system is missing. A namespace with no ordering gets no file, so when every system uses `Order = 0` the generated code is the same as before.
+- **Same value:** systems with the same `Order` are not ordered against each other. Entities decides their relative order, as it does for any unordered systems; don't depend on it.
+- **Missing systems:** a system that isn't generated in this run and isn't compiled yet is skipped with a console warning; higher-`Order` systems are still ordered after the lower ones that do exist.
+- **Ordering files depend on other namespaces:** an ordering file names lower-`Order` systems in other namespaces of the same assembly. So:
+  - **After changing an `Order` value**, regenerate every namespace together (*ECS React > Auto Generate All Code*). Ordering files you don't regenerate keep their old attributes, and those can contradict the new order. The generator warns about every out-of-date system it finds ("… is out of date: … Regenerate its namespace"). It never emits an attribute that would close an update cycle with one; it warns instead. A cycle makes Entities throw when it sorts the group.
+  - **After removing or renaming a `[Reducer]` / `[Middleware]`**, scripts stop compiling. Its own generated `*_System.cs` names the removed struct, and ordering files can name it or its system. To recover:
+    1. Delete the removed system's generated `*_System.cs` (or the whole generated folder). The generator can't do this for you.
+    2. Run the generator once. While scripts don't compile it generates nothing and deletes every `SystemOrdering.Generated.cs` under **its own** output path, which clears the ordering errors. (You can also delete those files by hand.) *Auto Generate All* always uses `Assets/_Generated/`. If you generated into another folder with the ISystem Bridge Generator window, run that window with the same output path, or delete the files there by hand.
+    3. Generate again after the next successful compile to restore the order. Ordering files of namespaces that no longer have any `[Reducer]` / `[Middleware]` are deleted then.
+
+```csharp
+[Middleware(Order = -10)] public struct ValidateMiddleware : IMiddleware<AttackAction> { ... }  // runs first
+[Middleware]              public struct LoggingMiddleware  : IMiddleware<AttackAction> { ... }  // Order = 0
+[Middleware(Order = 10)]  public struct EnrichMiddleware   : IMiddleware<AttackAction> { ... }  // runs last
+```
+
 ### Placing hand-written systems
 
 Put hand-written systems into ECSReact's groups with Unity's plain `UpdateInGroup` attribute:
