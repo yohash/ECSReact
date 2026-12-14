@@ -364,14 +364,15 @@ namespace ECSReact.Editor.CodeGeneration
         AssetDatabase.Refresh();
 
         // Show results
-        string summaryMessage = "Code generation complete!\n\n";
+        bool allSucceeded = results.All(r => r.success);
+        string summaryMessage = allSucceeded ? "Code generation complete!\n\n" : "Code generation finished with problems:\n\n";
         foreach (var result in results) {
           summaryMessage += result.summary + "\n";
         }
 
-        EditorUtility.DisplayDialog("Generation Complete", summaryMessage, "OK");
+        EditorUtility.DisplayDialog(allSucceeded ? "Generation Complete" : "Generation Incomplete", summaryMessage, "OK");
 
-        Debug.Log($"Auto Generate All: Successfully generated code for {selectedNamespaces.Count} namespaces\n" +
+        Debug.Log($"Auto Generate All: {(allSucceeded ? "generated code" : "finished with problems")} for {selectedNamespaces.Count} namespaces\n" +
                   string.Join("\n", results.Select(r => r.summary)));
 
       } catch (Exception ex) {
@@ -402,7 +403,14 @@ namespace ECSReact.Editor.CodeGeneration
         var generatedFiles = new List<string>();
 
         // One call for every namespace, so Order values are planned across all of them (issue #14).
-        gen.GenerateISystemBridgeCode(namespacesWithISystems, ref generatedFiles);
+        if (!gen.GenerateISystemBridgeCode(namespacesWithISystems, ref generatedFiles)) {
+          return new GenerationResult
+          {
+            success = false,
+            summary = "⚠️ ISystem Bridges: Skipped, scripts don't compile. Removed the ordering files under " +
+                      $"{Constants.DEFAULT_OUTPUT_PATH} (see the Console). Fix the errors, then run Auto Generate All again."
+          };
+        }
 
         int totalIReducers = namespacesWithISystems.Sum(ns => ns.IReducerCount);
         int totalIMiddleware = namespacesWithISystems.Sum(ns => ns.IMiddlewareCount);

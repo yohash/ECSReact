@@ -57,6 +57,11 @@ namespace ECSReact.Editor.CodeGeneration
   {
     /// <summary>Generated system name, without namespace, e.g. "Foo_System".</summary>
     public string SystemName;
+    /// <summary>
+    /// Fully qualified [Reducer] / [Middleware] struct the system wraps, e.g. "MyGame.Foo". The
+    /// ordering partial names it, so the file stops compiling once that struct is removed or renamed.
+    /// </summary>
+    public string LogicType;
     public string Group;
     public int Order;
     /// <summary>Fully qualified systems to emit [UpdateAfter] for.</summary>

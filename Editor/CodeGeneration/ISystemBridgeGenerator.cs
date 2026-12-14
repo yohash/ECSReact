@@ -313,10 +313,18 @@ namespace ECSReact.Editor.CodeGeneration
       }
 
       List<string> generatedFiles = new List<string>();
-      GenerateISystemBridgeCode(selectedNamespaces, ref generatedFiles);
-      int generatedCount = generatedFiles.Count(f => !f.EndsWith(OrderingFileName + ".cs"));
-
+      bool generated = GenerateISystemBridgeCode(selectedNamespaces, ref generatedFiles);
       AssetDatabase.Refresh();
+
+      if (!generated) {
+        EditorUtility.DisplayDialog("Nothing Generated",
+          "Scripts don't compile, so nothing was generated. Ordering files under the output path were removed " +
+          "(see the Console). If you removed or renamed a [Reducer] / [Middleware], also delete its generated " +
+          "*_System.cs. Fix the remaining errors, then generate again.", "OK");
+        return;
+      }
+
+      int generatedCount = generatedFiles.Count(f => !f.EndsWith(OrderingFileName + ".cs"));
 
       string fileList = string.Join("\n• ", generatedFiles.Select(f => f.Replace(Application.dataPath, "Assets")));
 
@@ -339,17 +347,20 @@ namespace ECSReact.Editor.CodeGeneration
     /// When scripts don't compile, the loaded types may describe systems that no longer exist, so
     /// nothing is generated: the ordering files under the output path are removed instead. That
     /// clears a compile error caused by an ordering reference to a removed or renamed system; the
-    /// next generation after a successful compile restores the order.
+    /// next generation after a successful compile restores the order. A removed system's own
+    /// generated bridge still has to be deleted by hand.
     /// </summary>
-    public void GenerateISystemBridgeCode(IEnumerable<NamespaceGroup> namespaces, ref List<string> generatedFiles)
+    /// <returns>False if nothing was generated because scripts don't compile.</returns>
+    public bool GenerateISystemBridgeCode(IEnumerable<NamespaceGroup> namespaces, ref List<string> generatedFiles)
     {
       if (EditorUtility.scriptCompilationFailed) {
         int removed = RemoveOrderingFiles(outputPath);
         Debug.LogWarning(
           $"[ECSReact] Scripts don't compile, so the loaded types may be out of date. Generated nothing and removed " +
-          $"{removed} ordering file(s) ({OrderingFileName}.cs) under {outputPath}. Fix any other errors, then generate " +
+          $"{removed} ordering file(s) ({OrderingFileName}.cs) under {outputPath}. If you removed or renamed a " +
+          "[Reducer] / [Middleware], also delete its generated *_System.cs. Fix any other errors, then generate " +
           "again to restore execution order.");
-        return;
+        return false;
       }
 
       var namespaceList = namespaces.Where(n => n != null).ToList();
@@ -361,6 +372,9 @@ namespace ECSReact.Editor.CodeGeneration
         if (GenerateNamespace(namespaceGroup, ref generatedFiles))
           WriteOrderingFile(namespaceGroup.namespaceName, run, ref generatedFiles);
       }
+
+      RemoveOrphanedOrderingFiles(run);
+      return true;
     }
 
     /// <summary>
@@ -415,7 +429,14 @@ namespace ECSReact.Editor.CodeGeneration
         if (after == null || after.Count == 0)
           continue;
 
-        entries.Add(new OrderingEntry { SystemName = info.systemName, Group = system.Group, Order = system.Order, After = after });
+        entries.Add(new OrderingEntry
+        {
+          SystemName = info.systemName,
+          LogicType = info.logicType,
+          Group = system.Group,
+          Order = system.Order,
+          After = after
+        });
       }
 
       string filePath = GetOutputFilePath(outputPath, namespaceName, OrderingFileName);
@@ -442,6 +463,27 @@ namespace ECSReact.Editor.CodeGeneration
       return count;
     }
 
+    /// <summary>
+    /// Deletes ordering files under the output path for namespaces that no longer have any
+    /// [Reducer] / [Middleware]. Their namespace is never generated again, so nothing else would.
+    /// </summary>
+    private void RemoveOrphanedOrderingFiles(OrderingRun run)
+    {
+      if (string.IsNullOrEmpty(outputPath) || !Directory.Exists(outputPath))
+        return;
+
+      var expected = new HashSet<string>(
+        run.Infos.Values.Select(i => Path.GetFullPath(GetOutputFilePath(outputPath, i.ns, OrderingFileName))),
+        StringComparer.OrdinalIgnoreCase);
+
+      foreach (var file in Directory.GetFiles(outputPath, OrderingFileName + ".cs", SearchOption.AllDirectories)) {
+        if (expected.Contains(Path.GetFullPath(file)))
+          continue;
+        DeleteWithMeta(file);
+        Debug.Log($"[ECSReact] Removed {file}: its namespace no longer has any [Reducer] / [Middleware].");
+      }
+    }
+
     private static void DeleteWithMeta(string filePath)
     {
       if (File.Exists(filePath))
@@ -462,37 +504,37 @@ namespace ECSReact.Editor.CodeGeneration
     {
       public OrderingPlan Plan;
       public List<OrderedSystem> Systems;
-      public Dictionary<string, (string ns, string systemName, string group, int order)> Infos;
+      public Dictionary<string, (string ns, string systemName, string logicType, string group, int order)> Infos;
     }
 
     private OrderingRun PlanOrdering(List<NamespaceGroup> toGenerate)
     {
       var generatedNow = new HashSet<string>(StringComparer.Ordinal);
-      var infos = new Dictionary<string, (string ns, string systemName, string group, int order)>(StringComparer.Ordinal);
+      var infos = new Dictionary<string, (string ns, string systemName, string logicType, string group, int order)>(StringComparer.Ordinal);
 
-      void Add(string ns, string systemName, string group, int order, bool generate)
+      void Add(string ns, string systemName, string structName, string group, int order, bool generate)
       {
         string fullName = BridgeSystemDiscovery.SystemFullName(ns, systemName);
         if (generate)
           generatedNow.Add(fullName);
         if (!infos.ContainsKey(fullName))
-          infos[fullName] = (ns, systemName, group, order);
+          infos[fullName] = (ns, systemName, BridgeSystemDiscovery.SystemFullName(ns, structName), group, order);
       }
 
       // The systems selected for this run come first: they reflect the caller's view.
       foreach (var ns in toGenerate) {
         foreach (var r in ns.reducers)
-          Add(r.namespaceName, r.systemName, BridgeSystemDiscovery.GroupOf(r), r.order, r.shouldGenerate);
+          Add(r.namespaceName, r.systemName, r.structName, BridgeSystemDiscovery.GroupOf(r), r.order, r.shouldGenerate);
         foreach (var m in ns.middleware)
-          Add(m.namespaceName, m.systemName, BridgeSystemDiscovery.GroupOf(m), m.order, m.shouldGenerate);
+          Add(m.namespaceName, m.systemName, m.structName, BridgeSystemDiscovery.GroupOf(m), m.order, m.shouldGenerate);
       }
 
       // Then every other system in every namespace (unticked, excluded, ECSReact.Core, ...).
       BridgeSystemDiscovery.DiscoverAll(out var allReducers, out var allMiddleware);
       foreach (var r in allReducers)
-        Add(r.namespaceName, r.systemName, BridgeSystemDiscovery.GroupOf(r), r.order, false);
+        Add(r.namespaceName, r.systemName, r.structName, BridgeSystemDiscovery.GroupOf(r), r.order, false);
       foreach (var m in allMiddleware)
-        Add(m.namespaceName, m.systemName, BridgeSystemDiscovery.GroupOf(m), m.order, false);
+        Add(m.namespaceName, m.systemName, m.structName, BridgeSystemDiscovery.GroupOf(m), m.order, false);
 
       // Only systems with a non-default ordering need the assembly lookups below.
       bool anyOrder = infos.Values.Select(i => i.order).Distinct().Count() > 1;
@@ -604,7 +646,7 @@ namespace ECSReact.Editor.CodeGeneration
       sb.AppendLine("// Generated by ECSReact ISystem Bridge Generator");
       sb.AppendLine("// Execution order from [Reducer(Order = ...)] / [Middleware(Order = ...)]");
       sb.AppendLine("// Do not modify this file directly - changes will be lost on regeneration");
-      sb.AppendLine("// If scripts stop compiling after a system was removed or renamed, delete this file and generate again");
+      sb.AppendLine("// If a system was removed or renamed and scripts stop compiling, delete this file and that system's *_System.cs, then generate again");
       sb.AppendLine("// </auto-generated>");
       sb.AppendLine();
       sb.AppendLine("using Unity.Entities;");
@@ -624,7 +666,18 @@ namespace ECSReact.Editor.CodeGeneration
         sb.AppendLine($"  // {entry.Group}, Order = {entry.Order}");
         foreach (var predecessor in entry.After.OrderBy(a => a, StringComparer.Ordinal))
           sb.AppendLine($"  [UpdateAfter(typeof(global::{predecessor}))]");
-        sb.AppendLine($"  public partial struct {entry.SystemName} {{ }}");
+        if (string.IsNullOrEmpty(entry.LogicType)) {
+          sb.AppendLine($"  public partial struct {entry.SystemName} {{ }}");
+          continue;
+        }
+
+        // Names the [Reducer] / [Middleware] struct, so once it is removed or renamed this file
+        // fails to compile (and the generator's guard can clear it) instead of declaring an empty
+        // struct that the [UpdateAfter] attributes would silently bind to.
+        sb.AppendLine($"  public partial struct {entry.SystemName}");
+        sb.AppendLine("  {");
+        sb.AppendLine($"    private static void RequiresLogic(global::{entry.LogicType} logic) {{ }}");
+        sb.AppendLine("  }");
       }
 
       sb.AppendLine("}");
