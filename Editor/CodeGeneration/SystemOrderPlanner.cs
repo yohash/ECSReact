@@ -43,6 +43,17 @@ namespace ECSReact.Editor.CodeGeneration
     public override string ToString() => $"{FullName} ({Group}, Order = {Order})";
   }
 
+  /// <summary>One system's entry in a namespace's ordering file.</summary>
+  public sealed class OrderingEntry
+  {
+    /// <summary>Generated system name, without namespace, e.g. "Foo_System".</summary>
+    public string SystemName;
+    public string Group;
+    public int Order;
+    /// <summary>Fully qualified systems to emit [UpdateAfter] for.</summary>
+    public IReadOnlyList<string> After;
+  }
+
   /// <summary>
   /// The result of planning: the UpdateAfter targets for each generated system, and warnings.
   /// </summary>

@@ -18,13 +18,6 @@ namespace ECSReact.Samples.BattleSystem
   /// Action: ECSReact.Samples.BattleSystem.AddCharacterAction
   /// </summary>
   [UpdateInGroup(typeof(MiddlewareSystemGroup))]
-  [UpdateAfter(typeof(global::ECSReact.Samples.BattleSystem.ActionSelectionLoggingMiddleware_System))]
-  [UpdateAfter(typeof(global::ECSReact.Samples.BattleSystem.AttackLoggingMiddleware_System))]
-  [UpdateAfter(typeof(global::ECSReact.Samples.BattleSystem.EndBattleMiddleware_System))]
-  [UpdateAfter(typeof(global::ECSReact.Samples.BattleSystem.EnemyTurnDetectionMiddleware_System))]
-  [UpdateAfter(typeof(global::ECSReact.Samples.BattleSystem.NextTurnMiddleware_System))]
-  [UpdateAfter(typeof(global::ECSReact.Samples.BattleSystem.SaveBattleMiddleware_System))]
-  [UpdateAfter(typeof(global::ECSReact.Samples.BattleSystem.TurnChangeLoggingMiddleware_System))]
   public partial struct AddCharacterMiddleware_System : ISystem
   {
     private AddCharacterMiddleware logic;

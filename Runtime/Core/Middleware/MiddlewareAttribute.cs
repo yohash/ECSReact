@@ -31,7 +31,7 @@ namespace ECSReact.Core
     /// <summary>
     /// Execution order within the middleware group.
     /// Lower values execute first. Middleware always runs before reducers.
-    /// The generator emits [UpdateAfter] so this system runs after every system with a
+    /// The generator emits [UpdateAfter] (in SystemOrdering.Generated.cs) so this system runs after every system with a
     /// lower Order in the same group and lane, across namespaces. Systems with equal
     /// Order are not ordered against each other. Regenerate every namespace after
     /// changing it.
