@@ -25,6 +25,13 @@ namespace ECSReact.Tests.Editor
         FullName = fullName, Order = order, Group = Middleware, Available = true, Generated = false, ExistingAfter = existingAfter
       };
 
+    /// <summary>Puts <paramref name="system"/> in <paramref name="assembly"/>.</summary>
+    private static OrderedSystem In(string assembly, OrderedSystem system)
+    {
+      system.Assembly = assembly;
+      return system;
+    }
+
     [Test]
     public void AllOrderZero_EmitsNothing()
     {
@@ -190,41 +197,109 @@ namespace ECSReact.Tests.Editor
       Assert.That(plan.Warnings.Count(w => w.Contains("B.Missing_System")), Is.EqualTo(1));
     }
 
+    // ─────────────── Same assembly only ───────────────
+
     [Test]
-    public void UnreferenceableAssembly_DropsTheEdgeWithAWarning()
+    public void DifferentAssemblies_AreNeverOrderedAgainstEachOther()
     {
-      var plan = SystemOrderPlanner.Plan(
-        new[] { S("Other.Low_System", 0), S("Mine.Low_System", 0), S("Mine.High_System", 10) },
-        canReference: (dependent, predecessor) => !predecessor.FullName.StartsWith("Other."));
+      var plan = SystemOrderPlanner.Plan(new[]
+      {
+        In("Other", S("Other.Low_System", 0)),
+        In("Mine", S("Mine.Low_System", 0)),
+        In("Mine", S("Mine.High_System", 10)),
+      });
 
       CollectionAssert.AreEqual(new[] { "Mine.Low_System" }, plan.PredecessorsOf("Mine.High_System"));
-      Assert.That(plan.Warnings.Count, Is.EqualTo(1));
-      StringAssert.Contains("Other.Low_System", plan.Warnings[0]);
+      CollectionAssert.IsEmpty(plan.Warnings, "another assembly's systems are out of scope, not a problem");
     }
-
-    // ─────────────── Review of #18: chain broken across assemblies ───────────────
 
     [Test]
-    public void MiddleTierCannotReferenceBottom_TopGetsADirectEdgeToBottom()
+    public void LowerOrderOnlyInAnotherAssembly_EmitsNothing()
     {
-      // Mid lives in an assembly that can't reference Bottom, so Mid -> Bottom is dropped and
-      // Top -> Mid alone would leave Top unordered against Bottom.
-      var plan = SystemOrderPlanner.Plan(
-        new[] { S("App.Bottom_System", 0), S("Lib.Mid_System", 10), S("App.Top_System", 20) },
-        canReference: (dependent, predecessor) =>
-          !(dependent.FullName == "Lib.Mid_System" && predecessor.FullName == "App.Bottom_System"));
+      var plan = SystemOrderPlanner.Plan(new[]
+      {
+        In("App", S("App.Zero_System", 0)),
+        In("Lib", S("Lib.Ten_System", 10)),
+        In("Lib", S("Lib.Twenty_System", 20, Reducers)),
+      });
 
-      CollectionAssert.IsEmpty(plan.PredecessorsOf("Lib.Mid_System"));
-      CollectionAssert.AreEqual(new[] { "App.Bottom_System", "Lib.Mid_System" }, plan.PredecessorsOf("App.Top_System"));
-      Assert.That(plan.Warnings.Count, Is.EqualTo(1), string.Join("\n", plan.Warnings));
-      StringAssert.Contains("Lib.Mid_System", plan.Warnings[0]);
+      Assert.That(plan.PredecessorsByFullName, Is.Empty);
+      CollectionAssert.IsEmpty(plan.Warnings);
     }
+
+    [Test]
+    public void EachAssembly_IsOrderedOnItsOwn()
+    {
+      var plan = SystemOrderPlanner.Plan(new[]
+      {
+        In("App", S("App.Zero_System", 0)),
+        In("App", S("App.Ten_System", 10)),
+        In("Lib", S("Lib.Zero_System", 0)),
+        In("Lib", S("Lib.Ten_System", 10)),
+      });
+
+      CollectionAssert.AreEqual(new[] { "App.Zero_System" }, plan.PredecessorsOf("App.Ten_System"));
+      CollectionAssert.AreEqual(new[] { "Lib.Zero_System" }, plan.PredecessorsOf("Lib.Ten_System"));
+    }
+
+    [Test]
+    public void MissingSystemInAnotherAssembly_IsNotWarnedAbout()
+    {
+      var plan = SystemOrderPlanner.Plan(new[]
+      {
+        In("Other", S("Other.Missing_System", 0, available: false)),
+        In("Mine", S("Mine.Low_System", 0)),
+        In("Mine", S("Mine.High_System", 10)),
+      });
+
+      Assert.That(plan.Warnings, Has.None.Contains("Other.Missing_System"));
+    }
+
+    [Test]
+    public void KeptSystemInAnotherAssembly_IsNotReportedAsOutOfDate()
+    {
+      var plan = SystemOrderPlanner.Plan(new[]
+      {
+        In("App", S("App.Zero_System", 0)),
+        In("Lib", Compiled("Lib.Mid_System", 15)),
+      });
+
+      Assert.That(plan.Warnings, Has.None.Contains("Lib.Mid_System"));
+    }
+
+    [Test]
+    public void CompiledEdgeIntoAnotherAssembly_IsIgnored()
+    {
+      // Left over from a build that ordered across assemblies: it neither counts as ordering
+      // nor is reported, since it can't contradict anything in this assembly's order.
+      var plan = SystemOrderPlanner.Plan(new[]
+      {
+        In("App", S("App.Zero_System", 0)),
+        In("App", Compiled("App.Ten_System", 10, "Lib.Thirty_System")),
+        In("App", S("App.Twenty_System", 20)),
+        In("Lib", S("Lib.Thirty_System", 30)),
+      });
+
+      CollectionAssert.AreEqual(new[] { "App.Ten_System", "App.Zero_System" }, plan.PredecessorsOf("App.Twenty_System"),
+        "App.Ten_System does not run after App.Zero_System, so Twenty needs both");
+      Assert.That(plan.Warnings, Has.None.Contains("Lib.Thirty_System"));
+    }
+
+    [Test]
+    public void NullAssembly_IsOneUnknownAssembly()
+    {
+      var plan = SystemOrderPlanner.Plan(new[] { S("A.Zero_System", 0), S("B.Ten_System", 10) });
+
+      CollectionAssert.AreEqual(new[] { "A.Zero_System" }, plan.PredecessorsOf("B.Ten_System"));
+    }
+
+    // ─────────────── Reachability through compiled systems ───────────────
 
     [Test]
     public void CompiledMiddleWithoutEdgeToBottom_TopGetsADirectEdgeToBottom()
     {
-      // The reviewer's case: the Order = 10 system is compiled in a sample assembly and only runs
-      // after the sample's own Order = 0 systems, not after the game's.
+      // The Order = 10 system was compiled when only Sample.Zero existed, so it only runs after
+      // that one, not after Game.Zero.
       var plan = SystemOrderPlanner.Plan(new[]
       {
         Compiled("Sample.Zero_System", 0),
@@ -306,16 +381,6 @@ namespace ECSReact.Tests.Editor
 
       Assert.That(plan.Warnings.Count(w => w.Contains("B.Mid_System") && w.Contains("out of date") && w.Contains("A.Zero_System")),
         Is.EqualTo(1), string.Join("\n", plan.Warnings));
-    }
-
-    [Test]
-    public void KeptSystemThatCannotReferenceTheLowerSystem_IsNotReported()
-    {
-      var plan = SystemOrderPlanner.Plan(
-        new[] { S("App.Zero_System", 0), Compiled("Lib.Mid_System", 15) },
-        canReference: (dependent, predecessor) => dependent.FullName != "Lib.Mid_System");
-
-      Assert.That(plan.Warnings, Has.None.Contains("Lib.Mid_System"));
     }
 
     [Test]

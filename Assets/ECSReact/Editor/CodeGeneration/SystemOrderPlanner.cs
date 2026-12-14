@@ -18,6 +18,13 @@ namespace ECSReact.Editor.CodeGeneration
     /// </summary>
     public string Group;
 
+    /// <summary>
+    /// Name of the assembly the system is compiled into, e.g. "Assembly-CSharp" or an asmdef name.
+    /// Systems are only ordered against systems in the same assembly, so the generated code never
+    /// references a type in another assembly. Null is treated as one unknown assembly.
+    /// </summary>
+    public string Assembly;
+
     /// <summary>The Order value from [Reducer] / [Middleware].</summary>
     public int Order;
 
@@ -41,6 +48,8 @@ namespace ECSReact.Editor.CodeGeneration
     public IReadOnlyList<string> ExistingAfter;
 
     public override string ToString() => $"{FullName} ({Group}, Order = {Order})";
+
+    internal string AssemblyKey => Assembly ?? string.Empty;
   }
 
   /// <summary>One system's entry in a namespace's ordering file.</summary>
@@ -74,31 +83,24 @@ namespace ECSReact.Editor.CodeGeneration
   /// <summary>
   /// Turns the Order values on [Reducer] / [Middleware] into UpdateAfter edges (issue #14).
   ///
-  /// Within one update group, every generated system must run after every available system with a
-  /// lower Order. Edges are only emitted where that isn't already implied: candidates are tried
+  /// Within one update group and one assembly, every generated system must run after every available
+  /// system with a lower Order. Systems in different assemblies are never ordered against each other:
+  /// the generated code only names types in its own assembly, so no assembly references are needed. Edges are only emitted where that isn't already implied: candidates are tried
   /// nearest Order first, and a candidate already reachable through the edges chosen so far (this
   /// run's planned edges, or the compiled edges of systems not regenerated) is skipped. In the usual
   /// case that is the same as "after every system in the next lower Order value", but the order still
-  /// holds when a middle system can't reference the bottom one (another assembly) or is missing.
+  /// holds when a middle system is missing.
   ///
   /// An edge that would close a cycle with an out-of-date compiled system is not emitted, and the
   /// out-of-date system is reported. Systems with the same Order are not ordered against each other.
   /// The lowest Order gets no attributes, so when every system uses Order = 0 nothing is emitted.
   ///
-  /// The planner is pure: availability, compiled edges and whether one system's assembly can
-  /// reference another's are supplied by the caller.
+  /// The planner is pure: assemblies, availability and compiled edges are supplied by the caller.
   /// </summary>
   public static class SystemOrderPlanner
   {
     /// <param name="systems">Every discovered system in every namespace, generated in this run or not.</param>
-    /// <param name="canReference">
-    /// Optional: whether the generated code for <c>dependent</c> can name the type <c>predecessor</c>
-    /// (same assembly, or an assembly it references). A needed edge that fails this check is dropped
-    /// with a warning.
-    /// </param>
-    public static OrderingPlan Plan(
-      IEnumerable<OrderedSystem> systems,
-      Func<OrderedSystem, OrderedSystem, bool> canReference = null)
+    public static OrderingPlan Plan(IEnumerable<OrderedSystem> systems)
     {
       if (systems == null)
         throw new ArgumentNullException(nameof(systems));
@@ -112,8 +114,13 @@ namespace ECSReact.Editor.CodeGeneration
         .Select(g => g.First())
         .ToList();
 
-      foreach (var group in distinct.GroupBy(s => s.Group, StringComparer.Ordinal).OrderBy(g => g.Key, StringComparer.Ordinal))
-        PlanGroup(group.Key, group.ToList(), canReference, plan);
+      // One partition per (assembly, group). Edges never cross either boundary.
+      var partitions = distinct
+        .GroupBy(s => (Asm: s.AssemblyKey, Group: s.Group))
+        .OrderBy(g => g.Key.Asm, StringComparer.Ordinal)
+        .ThenBy(g => g.Key.Group, StringComparer.Ordinal);
+      foreach (var partition in partitions)
+        PlanGroup(partition.Key.Group, partition.ToList(), plan);
 
       return plan;
     }
@@ -121,7 +128,6 @@ namespace ECSReact.Editor.CodeGeneration
     private static void PlanGroup(
       string groupName,
       List<OrderedSystem> members,
-      Func<OrderedSystem, OrderedSystem, bool> canReference,
       OrderingPlan plan)
     {
       var byName = members.ToDictionary(s => s.FullName, StringComparer.Ordinal);
@@ -166,14 +172,6 @@ namespace ECSReact.Editor.CodeGeneration
             continue;
           }
 
-          if (canReference != null && !canReference(dependent, candidate)) {
-            plan.Warnings.Add(
-              $"[ECSReact] {dependent.FullName} (Order = {dependent.Order}) cannot be ordered after " +
-              $"{candidate.FullName} (Order = {candidate.Order}): its generated code cannot reference that " +
-              "system's assembly. Generate both into the same assembly, or add an assembly definition reference.");
-            continue;
-          }
-
           targets.Add(candidate.FullName);
         }
 
@@ -181,26 +179,24 @@ namespace ECSReact.Editor.CodeGeneration
           plan.PredecessorsByFullName[dependent.FullName] = targets.OrderBy(t => t, StringComparer.Ordinal).ToList();
       }
 
-      ReportUnderOrderedKeptSystems(groupName, members, edges, canReference, plan);
+      ReportUnderOrderedKeptSystems(groupName, members, edges, plan);
     }
 
     /// <summary>
-    /// A compiled system kept as it is that doesn't run after some lower-Order system it could
-    /// reference: its Order was raised, or a lower system was added, since it was generated. Not a
+    /// A compiled system kept as it is that doesn't run after some lower-Order system in its group and
+    /// assembly: its Order was raised, or a lower system was added, since it was generated. Not a
     /// cycle risk, but the Order is not honoured until its namespace is regenerated.
     /// </summary>
     private static void ReportUnderOrderedKeptSystems(
       string groupName,
       List<OrderedSystem> members,
       Dictionary<string, List<string>> edges,
-      Func<OrderedSystem, OrderedSystem, bool> canReference,
       OrderingPlan plan)
     {
       foreach (var kept in members.Where(s => s.Available && !s.Generated).OrderBy(s => s.FullName, StringComparer.Ordinal)) {
         var missed = members
           .Where(s => s.Available && s.Order < kept.Order)
           .Where(s => !Reaches(edges, kept.FullName, s.FullName))
-          .Where(s => canReference == null || canReference(kept, s))
           .OrderBy(s => s.FullName, StringComparer.Ordinal)
           .Select(s => s.FullName)
           .ToList();
@@ -257,7 +253,7 @@ namespace ECSReact.Editor.CodeGeneration
 
     /// <summary>
     /// A system that is neither generated in this run nor compiled can't be referenced, so generated
-    /// systems with a higher Order in its group can't be ordered after it.
+    /// systems with a higher Order in its group and assembly can't be ordered after it.
     /// </summary>
     private static void ReportMissingSystems(string groupName, List<OrderedSystem> members, OrderingPlan plan)
     {
