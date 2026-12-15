@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## \[0.4.1] - 2026-12-15
+
+### Fixed
+
+###### Ordering file failed to compile for `[Reducer]` / `[Middleware]` structs in the global namespace (#20)
+
+`SystemOrdering.Generated.cs` named a global-namespace struct `Foo` as `global::Global.Foo`, after the `Global` namespace its bridge is generated into, so scripts stopped compiling once that system had a lower-`Order` system in its group. The struct is now named from its type (`global::Foo`). Regenerate after upgrading if you have such systems.
+
 ## \[0.4.0] - 2026-12-13
 
 ### Added
