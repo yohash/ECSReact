@@ -399,11 +399,14 @@ namespace ECSReact.Editor.CodeGeneration
           };
         }
 
-        var gen = new ISystemBridgeGenerator();
         var generatedFiles = new List<string>();
+        bool generated;
 
         // One call for every namespace, so Order values are planned across all of them (issue #14).
-        if (!gen.GenerateISystemBridgeCode(namespacesWithISystems, ref generatedFiles)) {
+        using (var gen = HeadlessGenerator.Create<ISystemBridgeGenerator>())
+          generated = gen.Instance.GenerateISystemBridgeCode(namespacesWithISystems, ref generatedFiles);
+
+        if (!generated) {
           return new GenerationResult
           {
             success = false,
@@ -444,10 +447,11 @@ namespace ECSReact.Editor.CodeGeneration
           };
         }
 
-        foreach (var ns in namespacesWithStates) {
-          var gen = new StateRegistryGenerator();
-          var files = new List<string>();
-          gen.GenerateRegistryForNamespace(ns, ref files);
+        using (var gen = HeadlessGenerator.Create<StateRegistryGenerator>()) {
+          foreach (var ns in namespacesWithStates) {
+            var files = new List<string>();
+            gen.Instance.GenerateRegistryForNamespace(ns, ref files);
+          }
         }
         int totalStates = namespacesWithStates.Sum(ns => ns.StateCount);
 
@@ -479,10 +483,11 @@ namespace ECSReact.Editor.CodeGeneration
           };
         }
 
-        foreach (var ns in namespacesWithStates) {
-          var gen = new UIStateNotifierGenerator();
-          var files = new List<string>();
-          gen.GenerateUIStateNotifierExtensionsForNamespace(ns, ref files);
+        using (var gen = HeadlessGenerator.Create<UIStateNotifierGenerator>()) {
+          foreach (var ns in namespacesWithStates) {
+            var files = new List<string>();
+            gen.Instance.GenerateUIStateNotifierExtensionsForNamespace(ns, ref files);
+          }
         }
         int totalStates = namespacesWithStates.Sum(ns => ns.StateCount);
 
@@ -514,10 +519,11 @@ namespace ECSReact.Editor.CodeGeneration
           };
         }
 
-        foreach (var ns in namespacesWithStates) {
-          var gen = new StateSubscriptionHelperGenerator();
-          var files = new List<string>();
-          gen.GenerateStateSubscriptionHelperCodeForNamespace(ns, ref files);
+        using (var gen = HeadlessGenerator.Create<StateSubscriptionHelperGenerator>()) {
+          foreach (var ns in namespacesWithStates) {
+            var files = new List<string>();
+            gen.Instance.GenerateStateSubscriptionHelperCodeForNamespace(ns, ref files);
+          }
         }
         int totalStates = namespacesWithStates.Sum(ns => ns.StateCount);
 

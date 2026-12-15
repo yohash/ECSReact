@@ -26,6 +26,9 @@ namespace ECSReact.Editor.CodeGeneration
 
     private void OnEnable()
     {
+      // Created by Auto Generate All: it passes the namespaces in, so skip the window's discovery.
+      if (HeadlessGenerator.IsCreating)
+        return;
       discoverStateTypes();
     }
 
