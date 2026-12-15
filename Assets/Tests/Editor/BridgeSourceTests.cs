@@ -240,6 +240,58 @@ namespace ECSReact.Tests.Editor
       Assert.AreEqual(BridgeSystemDiscovery.FixedMiddlewareGroup, BridgeSystemDiscovery.GroupOf(Middleware("M", "A", fixedLane: true)));
     }
 
+    // ─────────────── Logic struct names (#20) ───────────────
+
+    [Test]
+    public void LogicTypeName_OfAGlobalNamespaceStruct_HasNoNamespace()
+    {
+      // Discovery files a global-namespace struct under "Global", and its bridge is generated
+      // into `namespace Global`, but the struct itself is `global::GlobalNamespaceLogic`.
+      var info = Middleware("GlobalNamespaceLogic", "A");
+      info.structType = typeof(GlobalNamespaceLogic);
+      info.namespaceName = "Global";
+
+      Assert.AreEqual("GlobalNamespaceLogic", BridgeSystemDiscovery.LogicTypeName(info));
+      Assert.AreEqual("Global.GlobalNamespaceLogic_System", BridgeSystemDiscovery.SystemFullName(info));
+    }
+
+    [Test]
+    public void LogicTypeName_OfANamespacedStruct_IsItsFullName()
+    {
+      var info = Middleware("NamespacedLogic", "A");
+      info.structType = typeof(NamespacedLogic);
+      info.namespaceName = typeof(NamespacedLogic).Namespace;
+
+      Assert.AreEqual("ECSReact.Tests.Editor.NamespacedLogic", BridgeSystemDiscovery.LogicTypeName(info));
+    }
+
+    [Test]
+    public void LogicTypeName_WithoutAType_FallsBackToTheNamespace()
+    {
+      Assert.AreEqual(SampleNamespace + ".TurnOrderReducer",
+        BridgeSystemDiscovery.LogicTypeName(Reducer("TurnOrderReducer", "BattleState", "InitializeTurnOrderAction")));
+    }
+
+    [Test]
+    public void OrderingFile_ForAGlobalNamespaceStruct_NamesItAtTheGlobalRoot()
+    {
+      var info = Middleware("GlobalNamespaceLogic", "A", order: 10);
+      info.structType = typeof(GlobalNamespaceLogic);
+      info.namespaceName = "Global";
+
+      string source = Normalize(ISystemBridgeGenerator.BuildOrderingSource("Global", new[]
+      {
+        new OrderingEntry
+        {
+          SystemName = info.systemName, LogicType = BridgeSystemDiscovery.LogicTypeName(info),
+          Group = BridgeSystemDiscovery.MiddlewareGroup, Order = 10, After = new[] { "Mine.Low_System" }
+        },
+      }));
+
+      StringAssert.Contains("    private static void RequiresLogic(global::GlobalNamespaceLogic logic) { }\n", source);
+      StringAssert.DoesNotContain("global::Global.GlobalNamespaceLogic", source);
+    }
+
     [Test]
     public void SystemFullName_MatchesTheGeneratedNamespace()
     {
@@ -247,4 +299,12 @@ namespace ECSReact.Tests.Editor
         BridgeSystemDiscovery.SystemFullName(Reducer("TurnOrderReducer", "BattleState", "InitializeTurnOrderAction")));
     }
   }
+
+  /// <summary>Plain struct (no [Middleware], so never generated) whose full name the tests check.</summary>
+  internal struct NamespacedLogic { }
 }
+
+/// <summary>
+/// Plain struct in the global namespace (no [Middleware], so never generated): the case in #20.
+/// </summary>
+internal struct GlobalNamespaceLogic { }
