@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## \[0.4.2] - 2026-12-15
+
+### Fixed
+
+###### Auto Generate All logged a `CreateInstance` warning for every generator it ran (#22)
+
+*Auto Generate All* created its four generators (`ISystemBridgeGenerator`, `StateRegistryGenerator`, `UIStateNotifierGenerator`, `StateSubscriptionHelperGenerator`) with `new`. They are `EditorWindow`s, so Unity logged "must be instantiated using the ScriptableObject.CreateInstance method" for each one, up to one per namespace per generator, which buried real `[ECSReact]` warnings. It now creates one hidden instance of each generator per run with `ScriptableObject.CreateInstance` and destroys it when the pass ends, even if the pass throws. These instances skip the type discovery the generator windows run when they open, so the run also no longer logs "Discovered N state types" lines. Generated code is unchanged.
+
+### Added
+
+###### `HeadlessGenerator.Create<T>()`
+
+Creates a hidden generator window for calling its generation methods from code, for example in tooling or tests. Dispose the returned scope to destroy it: `using (var gen = HeadlessGenerator.Create<StateRegistryGenerator>()) gen.Instance.GenerateRegistryForNamespace(ns, ref files);`
+
 ## \[0.4.1] - 2026-12-15
 
 ### Fixed
