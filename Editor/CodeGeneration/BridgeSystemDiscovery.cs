@@ -119,6 +119,20 @@ namespace ECSReact.Editor.CodeGeneration
 
     public static string SystemFullName(MiddlewareInfo middleware) => SystemFullName(middleware.namespaceName, middleware.systemName);
 
+    /// <summary>
+    /// Fully qualified name of the [Reducer] / [Middleware] struct itself, for <c>global::</c> references.
+    /// Taken from the struct's type, so a struct in the global namespace is named as such rather than
+    /// under the "Global" namespace its bridge is generated into (#20).
+    /// </summary>
+    public static string LogicTypeName(Type structType, string namespaceName, string structName) =>
+      structType?.FullName?.Replace('+', '.') ?? $"{namespaceName}.{structName}";
+
+    public static string LogicTypeName(ReducerInfo reducer) =>
+      LogicTypeName(reducer.structType, reducer.namespaceName, reducer.structName);
+
+    public static string LogicTypeName(MiddlewareInfo middleware) =>
+      LogicTypeName(middleware.structType, middleware.namespaceName, middleware.structName);
+
     /// <summary>The update group the generated reducer system is placed in.</summary>
     public static string GroupOf(ReducerInfo reducer) => reducer.isFixedLane ? FixedReducerGroup : ReducerGroup;
 

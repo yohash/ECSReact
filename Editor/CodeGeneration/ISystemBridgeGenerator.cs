@@ -539,29 +539,29 @@ namespace ECSReact.Editor.CodeGeneration
       var generatedNow = new HashSet<string>(StringComparer.Ordinal);
       var infos = new Dictionary<string, (string ns, string systemName, string logicType, string group, int order)>(StringComparer.Ordinal);
 
-      void Add(string ns, string systemName, string structName, string group, int order, bool generate)
+      void Add(string ns, string systemName, string logicType, string group, int order, bool generate)
       {
         string fullName = BridgeSystemDiscovery.SystemFullName(ns, systemName);
         if (generate)
           generatedNow.Add(fullName);
         if (!infos.ContainsKey(fullName))
-          infos[fullName] = (ns, systemName, BridgeSystemDiscovery.SystemFullName(ns, structName), group, order);
+          infos[fullName] = (ns, systemName, logicType, group, order);
       }
 
       // The systems selected for this run come first: they reflect the caller's view.
       foreach (var ns in toGenerate) {
         foreach (var r in ns.reducers)
-          Add(r.namespaceName, r.systemName, r.structName, BridgeSystemDiscovery.GroupOf(r), r.order, r.shouldGenerate);
+          Add(r.namespaceName, r.systemName, BridgeSystemDiscovery.LogicTypeName(r), BridgeSystemDiscovery.GroupOf(r), r.order, r.shouldGenerate);
         foreach (var m in ns.middleware)
-          Add(m.namespaceName, m.systemName, m.structName, BridgeSystemDiscovery.GroupOf(m), m.order, m.shouldGenerate);
+          Add(m.namespaceName, m.systemName, BridgeSystemDiscovery.LogicTypeName(m), BridgeSystemDiscovery.GroupOf(m), m.order, m.shouldGenerate);
       }
 
       // Then every other system in every namespace (unticked, excluded, ECSReact.Core, ...).
       BridgeSystemDiscovery.DiscoverAll(out var allReducers, out var allMiddleware);
       foreach (var r in allReducers)
-        Add(r.namespaceName, r.systemName, r.structName, BridgeSystemDiscovery.GroupOf(r), r.order, false);
+        Add(r.namespaceName, r.systemName, BridgeSystemDiscovery.LogicTypeName(r), BridgeSystemDiscovery.GroupOf(r), r.order, false);
       foreach (var m in allMiddleware)
-        Add(m.namespaceName, m.systemName, m.structName, BridgeSystemDiscovery.GroupOf(m), m.order, false);
+        Add(m.namespaceName, m.systemName, BridgeSystemDiscovery.LogicTypeName(m), BridgeSystemDiscovery.GroupOf(m), m.order, false);
 
       // Only systems with a non-default ordering need the assembly lookups below.
       bool anyOrder = infos.Values.Select(i => i.order).Distinct().Count() > 1;
