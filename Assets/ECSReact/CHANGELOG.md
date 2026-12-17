@@ -5,6 +5,30 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## \[0.5.0] - 2026-12-17
+
+### Added
+
+###### State initialization and teardown for native collections (#8)
+
+States were created as zeroed structs, so `NativeList` / `NativeHashMap` fields started unallocated, had to be allocated lazily (usually in a reducer) and were never disposed. A state can now implement the optional `IInitializableState.Initialize()` to allocate its collections and `IDisposable.Dispose()` to free them. `SceneStateManager` calls `Initialize()` once, after the inspector defaults are applied and before any system, reducer, middleware or UI can see the state. `Dispose()` is called when the `SceneStateManager` is destroyed, or by the new `StateTeardownSystem` if the world is torn down first (e.g. exiting Play Mode). Existing generated state registries work without being regenerated. See *State Lifecycle* in `Documentation/API.md`.
+
+###### `StateLifecycle`
+
+`CreateState`, `DisposeState` and `DestroyState` run the same steps for state singletons you create yourself. `CreateState(entityManager, initialState, name)` and `DestroyState<T>(entityManager, entity)` do it from code, without a state registry. If `Initialize()` throws, whatever it allocated is disposed and the entity is destroyed. A tracked state found already destroyed (e.g. by `EntityManager.DestroyEntity`) logs a warning, since its collections have leaked.
+
+### Changed
+
+###### `SceneStateManager` destroys its state entities when it is destroyed
+
+Before, the state singletons stayed in the world after their `SceneStateManager` was destroyed, so loading a scene with another `SceneStateManager` created a second copy of each state. `SceneStateManager.Instance` is also cleared when its instance is destroyed.
+
+### Fixed
+
+###### State-change notifications after a state is recreated
+
+`StateChangeNotificationSystem<T>` now forgets the last value it saw when its state singleton goes away or is replaced by a new entity, even with no update in between. A recreated state notifies as new, and is never compared against collections that were disposed with the old one.
+
 ## \[0.4.2] - 2026-12-15
 
 ### Fixed

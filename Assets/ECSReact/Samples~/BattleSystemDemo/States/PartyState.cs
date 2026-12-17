@@ -14,9 +14,21 @@ namespace ECSReact.Samples.BattleSystem
   /// Normalized health data for all characters.
   /// Provides O(1) lookup by Entity.
   /// </summary>
-  public struct CharacterHealthState : IGameState, IEquatable<CharacterHealthState>
+  public struct CharacterHealthState : IGameState, IInitializableState, IDisposable, IEquatable<CharacterHealthState>
   {
     public NativeHashMap<Entity, HealthData> health;
+
+    public void Initialize()
+    {
+      health = new NativeHashMap<Entity, HealthData>(16, Allocator.Persistent);
+    }
+
+    public void Dispose()
+    {
+      if (health.IsCreated)
+        health.Dispose();
+      health = default;
+    }
 
     // Cached aggregates for quick checks (updated by reducers)
     public int totalAliveCount;
@@ -74,9 +86,21 @@ namespace ECSReact.Samples.BattleSystem
   /// Normalized mana/resource data for all characters.
   /// Provides O(1) lookup by Entity.
   /// </summary>
-  public struct CharacterManaState : IGameState, IEquatable<CharacterManaState>
+  public struct CharacterManaState : IGameState, IInitializableState, IDisposable, IEquatable<CharacterManaState>
   {
     public NativeHashMap<Entity, ManaData> mana;
+
+    public void Initialize()
+    {
+      mana = new NativeHashMap<Entity, ManaData>(16, Allocator.Persistent);
+    }
+
+    public void Dispose()
+    {
+      if (mana.IsCreated)
+        mana.Dispose();
+      mana = default;
+    }
 
     public bool Equals(CharacterManaState other)
     {
@@ -119,9 +143,21 @@ namespace ECSReact.Samples.BattleSystem
   /// Normalized status effect data for all characters.
   /// Provides O(1) lookup by Entity.
   /// </summary>
-  public struct CharacterStatusState : IGameState, IEquatable<CharacterStatusState>
+  public struct CharacterStatusState : IGameState, IInitializableState, IDisposable, IEquatable<CharacterStatusState>
   {
     public NativeHashMap<Entity, CharacterStatus> statuses;
+
+    public void Initialize()
+    {
+      statuses = new NativeHashMap<Entity, CharacterStatus>(16, Allocator.Persistent);
+    }
+
+    public void Dispose()
+    {
+      if (statuses.IsCreated)
+        statuses.Dispose();
+      statuses = default;
+    }
 
     public bool Equals(CharacterStatusState other)
     {
@@ -165,10 +201,26 @@ namespace ECSReact.Samples.BattleSystem
   /// This data rarely changes after initialization.
   /// Provides O(1) lookup by Entity.
   /// </summary>
-  public struct CharacterIdentityState : IGameState, IEquatable<CharacterIdentityState>
+  public struct CharacterIdentityState : IGameState, IInitializableState, IDisposable, IEquatable<CharacterIdentityState>
   {
     public NativeHashMap<Entity, FixedString32Bytes> names;
     public NativeHashMap<Entity, bool> isEnemy; // true = enemy, false = player
+
+    public void Initialize()
+    {
+      names = new NativeHashMap<Entity, FixedString32Bytes>(16, Allocator.Persistent);
+      isEnemy = new NativeHashMap<Entity, bool>(16, Allocator.Persistent);
+    }
+
+    public void Dispose()
+    {
+      if (names.IsCreated)
+        names.Dispose();
+      if (isEnemy.IsCreated)
+        isEnemy.Dispose();
+      names = default;
+      isEnemy = default;
+    }
 
     public bool Equals(CharacterIdentityState other)
     {

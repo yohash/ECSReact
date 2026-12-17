@@ -20,11 +20,6 @@ namespace ECSReact.Samples.BattleSystem
       in CharacterCreatedAction action,
       ref SystemState systemState)
     {
-      // Initialize health HashMap if needed
-      if (!state.health.IsCreated) {
-        state.health = new NativeHashMap<Entity, HealthData>(16, Allocator.Persistent);
-      }
-
       // Add new character with full health
       state.health.Add(action.entity, new HealthData
       {
@@ -54,11 +49,6 @@ namespace ECSReact.Samples.BattleSystem
       in CharacterCreatedAction action,
       ref SystemState systemState)
     {
-      // Initialize mana HashMap if needed
-      if (!state.mana.IsCreated) {
-        state.mana = new NativeHashMap<Entity, ManaData>(16, Allocator.Persistent);
-      }
-
       // Add new character with full mana
       state.mana.Add(action.entity, new ManaData
       {
@@ -79,11 +69,6 @@ namespace ECSReact.Samples.BattleSystem
       in CharacterCreatedAction action,
       ref SystemState systemState)
     {
-      // Initialize status HashMap if needed
-      if (!state.statuses.IsCreated) {
-        state.statuses = new NativeHashMap<Entity, CharacterStatus>(16, Allocator.Persistent);
-      }
-
       // Add character with initial status
       state.statuses.Add(action.entity, action.initialStatus);
     }
@@ -101,14 +86,6 @@ namespace ECSReact.Samples.BattleSystem
       in CharacterCreatedAction action,
       ref SystemState systemState)
     {
-      // Initialize HashMaps if needed
-      if (!state.names.IsCreated) {
-        state.names = new NativeHashMap<Entity, FixedString32Bytes>(16, Allocator.Persistent);
-      }
-      if (!state.isEnemy.IsCreated) {
-        state.isEnemy = new NativeHashMap<Entity, bool>(16, Allocator.Persistent);
-      }
-
       // Add character identity
       state.names.Add(action.entity, action.name);
       state.isEnemy.Add(action.entity, action.isEnemy);

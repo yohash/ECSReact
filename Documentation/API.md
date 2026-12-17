@@ -131,6 +131,51 @@ SceneStateManager
 └── GetAllStateEntities()                            // Query: Returns the IReadOnlyDictionary<Type, Entity> of entities
 ```
 
+### State Lifecycle: Native Collections
+
+`SceneStateManager` creates each state as a zeroed struct, so `NativeList` / `NativeHashMap` fields start unallocated. A state that holds native collections can opt in to two hooks:
+
+```csharp
+public struct InventoryState : IGameState, IInitializableState, IDisposable, IEquatable<InventoryState>
+{
+  public int capacity;                    // can come from the inspector defaults
+  public int version;                     // bump in reducers that change items (see below)
+  public NativeList<ItemData> items;
+
+  // Called once, after inspector defaults are applied and before any system sees the state.
+  public void Initialize()
+  {
+    items = new NativeList<ItemData>(capacity, Allocator.Persistent);
+  }
+
+  // Called when the SceneStateManager is destroyed or the world is torn down.
+  // Must be safe to call more than once.
+  public void Dispose()
+  {
+    if (items.IsCreated)
+      items.Dispose();
+    items = default;
+  }
+
+  public bool Equals(InventoryState other) =>
+    capacity == other.capacity && version == other.version;
+}
+```
+
+`Equals` compares `version` rather than the list's contents: the notifier's copy of the last state shares the same list, so a content comparison would never see a change ([#25](https://github.com/yohash/ECSReact/issues/25)).
+
+Order of operations:
+
+1. `SceneStateManager.Start()` creates the singleton entity, applies the inspector defaults and calls `Initialize()`, all in one call. No reducer, middleware or UI ever sees the state unallocated.
+2. `SceneStateManager.OnDestroy()` calls `Dispose()` and destroys the state's singleton entity.
+3. If the world is torn down first (e.g. exiting Play Mode), `StateTeardownSystem` calls `Dispose()` while the world's entities still exist.
+
+Both hooks are optional and independent, and work with existing generated registries; no regeneration needed. System `OnCreate()` runs before any state exists, so use `RequireForUpdate<T>()` rather than reading state there.
+
+**Destroy states through `SceneStateManager` or `StateLifecycle`, never with `EntityManager.DestroyEntity`.** The collections' handles live in the component, so once the entity is gone nothing can dispose them. `StateLifecycle` logs a warning when it finds a state it was tracking already destroyed.
+
+To create a state from your own code, use `StateLifecycle.CreateState(entityManager, initialState, name)`. It calls `Initialize()` on `initialState` before storing it. Destroy the state with `StateLifecycle.DestroyState<T>(entityManager, entity)`.
+
 ## System Base Classes
 
 ```csharp

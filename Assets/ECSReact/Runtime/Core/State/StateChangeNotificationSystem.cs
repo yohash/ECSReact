@@ -16,6 +16,7 @@ namespace ECSReact.Core
   {
     private T lastState;
     private bool hasLastState = false;
+    private Entity lastEntity;
 
     protected override void OnCreate()
     {
@@ -25,8 +26,27 @@ namespace ECSReact.Core
       RequireForUpdate<T>();
     }
 
+    /// <summary>
+    /// The state singleton is gone (e.g. its SceneStateManager was destroyed). Forget the last
+    /// value: it may hold handles to native collections that were disposed with the state, and a
+    /// recreated state should notify as new.
+    /// </summary>
+    protected override void OnStopRunning()
+    {
+      forgetLastState();
+      base.OnStopRunning();
+    }
+
     protected override void OnUpdate()
     {
+      // A different singleton entity means the state was destroyed and recreated, possibly with
+      // no update in between (so OnStopRunning never ran): never compare against the old value.
+      var entity = SystemAPI.GetSingletonEntity<T>();
+      if (entity != lastEntity) {
+        forgetLastState();
+        lastEntity = entity;
+      }
+
       var currentState = SystemAPI.GetSingleton<T>();
 
       // Compare with last frame's state
@@ -37,6 +57,13 @@ namespace ECSReact.Core
         lastState = currentState;
         hasLastState = true;
       }
+    }
+
+    private void forgetLastState()
+    {
+      hasLastState = false;
+      lastState = default;
+      lastEntity = Entity.Null;
     }
 
     /// <summary>
