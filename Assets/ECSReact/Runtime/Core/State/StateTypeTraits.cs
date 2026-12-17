@@ -18,7 +18,7 @@ namespace ECSReact.Core
     /// handle to memory a copy of the struct would share: a native container (any type marked
     /// [NativeContainer], e.g. NativeArray, NativeList, NativeHashMap), an Unsafe* collection from
     /// Unity.Collections.LowLevel.Unsafe, or a pointer. BlobAssetReference fields don't count: blob
-  /// data is immutable. Copies of such a state share those
+    /// data is immutable. Copies of such a state share those
     /// contents, so Equals can't detect changes made inside them.
     /// </summary>
     public static bool HoldsNativeContainers(Type type)
