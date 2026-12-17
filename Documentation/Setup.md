@@ -366,11 +366,11 @@ If your project follows the `upm` branch without pinning a tag or lock hash, the
 
 3. **Destroy states through `SceneStateManager` or `StateLifecycle`.** Calling `EntityManager.DestroyEntity` on a state singleton directly leaks its collections. `StateLifecycle` logs a warning when that happens.
 
-## Upgrading to 0.6.0
+## Upgrading to 0.5.1
 
-0.6.0 fixes change detection for states that hold native collections ([#25](https://github.com/yohash/ECSReact/issues/25)). See [API: State Change Detection](API.md#state-change-detection). Generated code is unchanged: you don't need to regenerate.
+0.5.1 fixes change detection for states that hold native collections ([#25](https://github.com/yohash/ECSReact/issues/25)). See [API: State Change Detection](API.md#state-change-detection). Generated code is unchanged: you don't need to regenerate.
 
-If your project follows the `upm` branch without pinning a tag or lock hash, the next package resolve picks up 0.6.0. Pin `#v0.5.0` if you aren't ready to upgrade.
+If your project follows the `upm` branch without pinning a tag or lock hash, the next package resolve picks up 0.5.1. Pin `#v0.5.0` if you aren't ready to upgrade.
 
 1. **States holding native containers now notify on every write**, including a reducer that ran but changed nothing. A state counts if it implements `IInitializableState` / `IDisposable`, or has a native container, `Unsafe*` collection or pointer field (see [API: State Change Detection](API.md#state-change-detection)). This includes collection states written before 0.5.0, which didn't notify for changes inside their collections at all. Subscribers to those states may be called more often than before. If one is expensive, make it cheap to repeat. Alternatively, override `CompareWithEquals` to return `true` in a hand-written notifier for that state, if its `Equals` can detect changes without reading collection contents (e.g. by comparing a version field you maintain).
 
