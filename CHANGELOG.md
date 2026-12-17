@@ -11,7 +11,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ###### Changes inside a state's native collections sent no state-change event (#25)
 
-`StateChangeNotificationSystem<T>` compared the state against a copy of last frame's value. For a `NativeList` / `NativeHashMap` field the copy is a handle to the same memory, so `Equals` compared the collection with itself. A change inside it was only noticed if a plain field changed in the same frame. In the BattleSystem sample, for example, `CharacterStatusState` holds only a map, so the code shows that choosing *Defend* changes it without notifying. States that implement `IInitializableState` or `IDisposable`, i.e. that hold native collections, now notify whenever something writes them. Override `CompareWithEquals` in a hand-written notifier to choose the behaviour yourself. See *State Change Detection* in `Documentation/API.md`.
+`StateChangeNotificationSystem<T>` compared the state against a copy of last frame's value. For a `NativeList` / `NativeHashMap` field the copy is a handle to the same memory, so `Equals` compared the collection with itself. A change inside it was only noticed if a plain field changed in the same frame. In the BattleSystem sample, for example, `CharacterStatusState` holds only a map, so the code shows that choosing *Defend* changes it without notifying. States that hold native containers now notify whenever something writes them. A state counts if it implements `IInitializableState` or `IDisposable`, or if it has a native container, `Unsafe*` collection or pointer field, directly or in a nested struct. The field check covers states written before 0.5.0. `BlobAssetReference` fields don't count. Override `CompareWithEquals` in a hand-written notifier to choose the behaviour yourself. See *State Change Detection* in `Documentation/API.md`.
+
+### Added
+
+###### `StateTypeTraits.HoldsNativeContainers(Type)`
+
+Reports whether a state type holds native containers, by the field check described above. The result is cached per type.
 
 ### Changed
 
