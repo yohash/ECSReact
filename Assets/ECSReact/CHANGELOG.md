@@ -15,7 +15,7 @@ States were created as zeroed structs, so `NativeList` / `NativeHashMap` fields 
 
 ###### `StateLifecycle`
 
-`CreateState`, `DisposeState` and `DestroyState` run the same steps for state singletons you create yourself.
+`CreateState`, `DisposeState` and `DestroyState` run the same steps for state singletons you create yourself. `CreateState(entityManager, initialState, name)` and `DestroyState<T>(entityManager, entity)` do it from code, without a state registry. If `Initialize()` throws, whatever it allocated is disposed and the entity is destroyed. A tracked state found already destroyed (e.g. by `EntityManager.DestroyEntity`) logs a warning, since its collections have leaked.
 
 ### Changed
 
@@ -27,7 +27,7 @@ Before, the state singletons stayed in the world after their `SceneStateManager`
 
 ###### State-change notifications after a state is recreated
 
-`StateChangeNotificationSystem<T>` now forgets the last value it saw when its state singleton goes away, so a recreated state notifies as new and is never compared against collections that were disposed with the old one.
+`StateChangeNotificationSystem<T>` now forgets the last value it saw when its state singleton goes away or is replaced by a new entity, even with no update in between. A recreated state notifies as new, and is never compared against collections that were disposed with the old one.
 
 ## \[0.4.2] - 2026-12-15
 

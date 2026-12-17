@@ -16,6 +16,7 @@ namespace ECSReact.Core
   {
     private T lastState;
     private bool hasLastState = false;
+    private Entity lastEntity;
 
     protected override void OnCreate()
     {
@@ -32,13 +33,20 @@ namespace ECSReact.Core
     /// </summary>
     protected override void OnStopRunning()
     {
-      hasLastState = false;
-      lastState = default;
+      forgetLastState();
       base.OnStopRunning();
     }
 
     protected override void OnUpdate()
     {
+      // A different singleton entity means the state was destroyed and recreated, possibly with
+      // no update in between (so OnStopRunning never ran): never compare against the old value.
+      var entity = SystemAPI.GetSingletonEntity<T>();
+      if (entity != lastEntity) {
+        forgetLastState();
+        lastEntity = entity;
+      }
+
       var currentState = SystemAPI.GetSingleton<T>();
 
       // Compare with last frame's state
@@ -49,6 +57,13 @@ namespace ECSReact.Core
         lastState = currentState;
         hasLastState = true;
       }
+    }
+
+    private void forgetLastState()
+    {
+      hasLastState = false;
+      lastState = default;
+      lastEntity = Entity.Null;
     }
 
     /// <summary>

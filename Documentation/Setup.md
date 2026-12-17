@@ -52,9 +52,15 @@ To get your state into the ECS world, there are two options:
         selectedItemId = -1,
       };
 
-      var entity = entityManager.CreateSingleton(uiState, "UI State");
+      // Runs IInitializableState.Initialize() if UIState implements it.
+      var entity = StateLifecycle.CreateState(entityManager, uiState, "UI State");
     }
+
+    // When you're done with it: runs IDisposable.Dispose() if UIState implements it.
+    // StateLifecycle.DestroyState<UIState>(entityManager, entity);
 ```
+
+`entityManager.CreateSingleton(uiState, "UI State")` also works for a state without native collections. But a state created that way is never initialized or disposed. See [API: State Lifecycle](API.md#state-lifecycle-native-collections).
 
 ### **Finish**
 
@@ -347,6 +353,18 @@ If your project follows the `upm` branch without pinning a tag or lock hash, the
    3. Generate again after the next successful compile.
 
    See [API: Execution order](API.md#execution-order-order).
+
+## Upgrading to 0.5.0
+
+0.5.0 adds lifecycle hooks for states that hold native collections. See [API: State Lifecycle](API.md#state-lifecycle-native-collections). Existing generated state registries keep working; you don't need to regenerate.
+
+If your project follows the `upm` branch without pinning a tag or lock hash, the next package resolve picks up 0.5.0. Pin `#v0.4.2` if you aren't ready to upgrade.
+
+1. **Destroying a `SceneStateManager` now destroys its state singletons.** Before, they stayed in the world after their manager was gone, so loading a scene with another `SceneStateManager` created a second copy of each state. If your code read state after its `SceneStateManager` was destroyed (for example from a scene without one), keep that `SceneStateManager` alive with `DontDestroyOnLoad`, or create the state from code with `StateLifecycle.CreateState`.
+
+2. **Move native-collection allocation out of reducers.** If a reducer allocates a collection lazily (`if (!state.items.IsCreated) state.items = new NativeList<…>(…, Allocator.Persistent)`), move the allocation into `IInitializableState.Initialize()` and free it in `IDisposable.Dispose()`. Lazily allocated collections are never disposed and leak on every Play Mode cycle.
+
+3. **Destroy states through `SceneStateManager` or `StateLifecycle`.** Calling `EntityManager.DestroyEntity` on a state singleton directly leaks its collections. `StateLifecycle` logs a warning when that happens.
 
 ## Next
 

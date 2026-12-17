@@ -41,21 +41,51 @@ namespace ECSReact.Core
     public static Entity CreateState(EntityManager entityManager, IStateInfo info,
       FixedString64Bytes name, string defaultsJson = null)
     {
+      object data = null;
+      if (!string.IsNullOrEmpty(defaultsJson)) {
+        try {
+          data = info.DeserializeJson(defaultsJson);
+        } catch (Exception e) {
+          Debug.LogWarning($"[StateLifecycle] Failed to apply defaults for {name}: {e.Message}");
+        }
+      }
+
+      return createState(entityManager, info, name, data);
+    }
+
+    /// <summary>
+    /// Create a state singleton from code: <paramref name="initialState"/> is stored after
+    /// <see cref="IInitializableState.Initialize"/> runs on it (if the state implements it).
+    /// Destroy it with <see cref="DestroyState{T}"/>.
+    /// </summary>
+    public static Entity CreateState<T>(EntityManager entityManager, T initialState, FixedString64Bytes name)
+      where T : unmanaged, IComponentData
+    {
+      return createState(entityManager, TypedStateInfo<T>.Instance, name, initialState);
+    }
+
+    /// <summary>Dispose a state created from code (see <see cref="DisposeState"/>). The entity is kept.</summary>
+    public static void DisposeState<T>(EntityManager entityManager, Entity entity)
+      where T : unmanaged, IComponentData
+    {
+      DisposeState(entityManager, TypedStateInfo<T>.Instance, entity);
+    }
+
+    /// <summary>Dispose a state created from code and destroy its singleton entity.</summary>
+    public static void DestroyState<T>(EntityManager entityManager, Entity entity)
+      where T : unmanaged, IComponentData
+    {
+      DestroyState(entityManager, TypedStateInfo<T>.Instance, entity);
+    }
+
+    private static Entity createState(EntityManager entityManager, IStateInfo info,
+      FixedString64Bytes name, object data)
+    {
       var entity = info.CreateSingleton(entityManager, name);
       if (entity == Entity.Null)
         return entity;
 
       try {
-        object data = null;
-
-        if (!string.IsNullOrEmpty(defaultsJson)) {
-          try {
-            data = info.DeserializeJson(defaultsJson);
-          } catch (Exception e) {
-            Debug.LogWarning($"[StateLifecycle] Failed to apply defaults for {name}: {e.Message}");
-          }
-        }
-
         if (typeof(IInitializableState).IsAssignableFrom(info.Type)) {
           data ??= info.GetComponent(entityManager, entity);
           // The interface call mutates the boxed copy, which is written back below.
@@ -65,7 +95,15 @@ namespace ECSReact.Core
         if (data != null)
           info.SetComponent(entityManager, entity, data);
       } catch {
-        // Don't leave a half-built singleton behind.
+        // Free whatever Initialize allocated before it failed (Dispose must cope with a
+        // half-initialized state), and don't leave a half-built singleton behind.
+        if (data is IDisposable disposable) {
+          try {
+            disposable.Dispose();
+          } catch (Exception e) {
+            Debug.LogWarning($"[StateLifecycle] Dispose failed while cleaning up {name}: {e.Message}");
+          }
+        }
         entityManager.DestroyEntity(entity);
         throw;
       }
@@ -83,12 +121,19 @@ namespace ECSReact.Core
     /// </summary>
     public static void DisposeState(EntityManager entityManager, IStateInfo info, Entity entity)
     {
-      untrack(entityManager, entity);
+      bool wasTracked = untrack(entityManager, entity);
 
       if (!typeof(IDisposable).IsAssignableFrom(info.Type))
         return;
-      if (!entityManager.Exists(entity) || !entityManager.HasComponent(entity, ComponentType.ReadOnly(info.Type)))
+      if (!entityManager.Exists(entity) || !entityManager.HasComponent(entity, ComponentType.ReadOnly(info.Type))) {
+        // The component data, and with it the collections' handles, went with the entity.
+        if (wasTracked) {
+          Debug.LogWarning($"[StateLifecycle] State {info.Name} was destroyed without being disposed, " +
+            "so its native collections leaked. Destroy states through SceneStateManager or " +
+            "StateLifecycle.DestroyState, not EntityManager.DestroyEntity.");
+        }
         return;
+      }
 
       var data = info.GetComponent(entityManager, entity);
       ((IDisposable)data).Dispose();
@@ -130,9 +175,24 @@ namespace ECSReact.Core
     /// <summary>Number of disposable states still awaiting disposal. For tests and diagnostics.</summary>
     public static int TrackedStateCount => trackedStates.Count;
 
-    private static void untrack(EntityManager entityManager, Entity entity)
+    private static bool untrack(EntityManager entityManager, Entity entity)
     {
-      trackedStates.RemoveAll(t => t.entityManager == entityManager && t.entity == entity);
+      return trackedStates.RemoveAll(t => t.entityManager == entityManager && t.entity == entity) > 0;
+    }
+
+    /// <summary>The same IStateInfo a generated registry provides, for states created from code.</summary>
+    private static class TypedStateInfo<T> where T : unmanaged, IComponentData
+    {
+      public static readonly IStateInfo Instance = new StateInfoBase
+      {
+        Type = typeof(T),
+        Name = typeof(T).Name,
+        Namespace = typeof(T).Namespace ?? "Global",
+        CreateSingletonFunc = (em, name) => em.CreateSingleton(default(T), name),
+        GetComponentFunc = (em, entity) => em.GetComponentData<T>(entity),
+        SetComponentAction = (em, entity, data) => em.SetComponentData(entity, (T)data),
+        DeserializeJsonFunc = (json) => string.IsNullOrEmpty(json) ? default(T) : JsonUtility.FromJson<T>(json)
+      };
     }
   }
 }

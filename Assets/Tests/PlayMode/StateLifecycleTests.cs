@@ -1,8 +1,10 @@
 using System;
+using System.Text.RegularExpressions;
 using NUnit.Framework;
 using Unity.Collections;
 using Unity.Entities;
 using UnityEngine;
+using UnityEngine.TestTools;
 using ECSReact.Core;
 
 namespace ECSReact.Tests
@@ -51,6 +53,28 @@ namespace ECSReact.Tests
     public int value;
   }
 
+  /// <summary>Allocates one collection, then fails, as a buggy Initialize might.</summary>
+  [Serializable]
+  public struct FailingInitTestState : IGameState, IInitializableState, IDisposable
+  {
+    public NativeList<int> first;
+
+    public void Initialize()
+    {
+      first = new NativeList<int>(4, Allocator.Persistent);
+      throw new InvalidOperationException("FailingInitTestState.Initialize failed on purpose");
+    }
+
+    public void Dispose()
+    {
+      if (!first.IsCreated)
+        return;
+      first.Dispose();
+      first = default;
+      LifecycleTestCounters.disposeCount++;
+    }
+  }
+
   /// <summary>
   /// Issue #8: states with native collections are initialized when SceneStateManager creates them
   /// and disposed when it is destroyed or the world is torn down.
@@ -80,6 +104,17 @@ namespace ECSReact.Tests
       GetComponentFunc = (em, entity) => em.GetComponentData<PlainLifecycleTestState>(entity),
       SetComponentAction = (em, entity, data) => em.SetComponentData(entity, (PlainLifecycleTestState)data),
       DeserializeJsonFunc = (json) => string.IsNullOrEmpty(json) ? default(PlainLifecycleTestState) : JsonUtility.FromJson<PlainLifecycleTestState>(json)
+    };
+
+    private static readonly IStateInfo failingInfo = new StateInfoBase
+    {
+      Type = typeof(FailingInitTestState),
+      Name = "FailingInitTestState",
+      Namespace = "ECSReact.Tests",
+      CreateSingletonFunc = (em, name) => em.CreateSingleton(default(FailingInitTestState), name),
+      GetComponentFunc = (em, entity) => em.GetComponentData<FailingInitTestState>(entity),
+      SetComponentAction = (em, entity, data) => em.SetComponentData(entity, (FailingInitTestState)data),
+      DeserializeJsonFunc = (json) => string.IsNullOrEmpty(json) ? default(FailingInitTestState) : JsonUtility.FromJson<FailingInitTestState>(json)
     };
 
     [SetUp]
@@ -193,6 +228,170 @@ namespace ECSReact.Tests
         StateLifecycle.DestroyState(other.EntityManager, lifecycleInfo, query.GetSingletonEntity());
         other.Dispose();
       }
+    }
+
+    [Test]
+    public void CreateState_InitializeThrows_DisposesWhatItAllocated_AndDestroysTheEntity()
+    {
+      int trackedBefore = StateLifecycle.TrackedStateCount;
+
+      Assert.Throws<InvalidOperationException>(() => StateLifecycle.CreateState(em, failingInfo, "Failing"));
+
+      Assert.That(LifecycleTestCounters.disposeCount, Is.EqualTo(1),
+        "the collection Initialize allocated before failing was not disposed");
+      Assert.That(em.CreateEntityQuery(typeof(FailingInitTestState)).CalculateEntityCount(), Is.EqualTo(0),
+        "the half-built singleton was left behind");
+      Assert.That(StateLifecycle.TrackedStateCount, Is.EqualTo(trackedBefore));
+    }
+
+    [Test]
+    public void DisposeState_WarnsWhenATrackedStateWasDestroyedDirectly()
+    {
+      var entity = StateLifecycle.CreateState(em, lifecycleInfo, "Lifecycle");
+      // Keep the handle so the test can free the collection the warning is about.
+      var orphan = em.GetComponentData<LifecycleTestState>(entity);
+      em.DestroyEntity(entity);
+
+      LogAssert.Expect(LogType.Warning, new Regex("destroyed without being disposed"));
+      StateLifecycle.DestroyState(em, lifecycleInfo, entity);
+
+      orphan.Dispose();
+    }
+
+    [Test]
+    public void CreateStateT_InitializesTheGivenValue_AndDestroyStateT_DisposesIt()
+    {
+      var entity = StateLifecycle.CreateState(em, new LifecycleTestState { value = 5 }, "Lifecycle");
+
+      var state = em.GetComponentData<LifecycleTestState>(entity);
+      Assert.That(state.value, Is.EqualTo(5), "the initial value was lost");
+      Assert.That(state.items.IsCreated, Is.True, "Initialize did not run");
+
+      StateLifecycle.DestroyState<LifecycleTestState>(em, entity);
+
+      Assert.That(LifecycleTestCounters.disposeCount, Is.EqualTo(1));
+      Assert.That(em.Exists(entity), Is.False);
+    }
+  }
+
+  // ─────────────────── State-change notifications across recreation ───────────────────
+
+  /// <summary>A state whose Equals reads its collection, so comparing against a disposed one throws.</summary>
+  public struct NotifyTestState : IGameState, IInitializableState, IDisposable, IEquatable<NotifyTestState>
+  {
+    public NativeList<int> items;
+
+    public void Initialize() => items = new NativeList<int>(4, Allocator.Persistent);
+
+    public void Dispose()
+    {
+      if (items.IsCreated)
+        items.Dispose();
+      items = default;
+    }
+
+    public bool Equals(NotifyTestState other)
+    {
+      if (items.IsCreated != other.items.IsCreated)
+        return false;
+      return !items.IsCreated || items.Length == other.items.Length;
+    }
+  }
+
+  public class NotifyTestStateChangedEvent : UIEvent { }
+
+  [DisableAutoCreation]
+  [UpdateInGroup(typeof(UINotificationSystemGroup))]
+  public partial class NotifyTestNotificationSystem : StateChangeNotificationSystem<NotifyTestState>
+  {
+    public static int eventCount;
+
+    protected override UIEvent CreateStateChangeEvent(NotifyTestState newState, NotifyTestState oldState, bool hasOldState)
+    {
+      eventCount++;
+      return new NotifyTestStateChangedEvent();
+    }
+  }
+
+  /// <summary>
+  /// A destroyed and recreated state notifies again, and the notifier never compares against the
+  /// disposed collections of the old state.
+  /// </summary>
+  public class StateChangeNotificationRecreateTests
+  {
+    private World world;
+    private GameObject queueObject;
+    private NotifyTestNotificationSystem notifier;
+
+    [SetUp]
+    public void SetUp()
+    {
+      NotifyTestNotificationSystem.eventCount = 0;
+      world = new World("ECSReact Notification Recreate Test World");
+      notifier = world.CreateSystemManaged<NotifyTestNotificationSystem>();
+
+      // The notifier queues its events here; without an instance it logs an error.
+      if (UIEventQueue.Instance == null) {
+        queueObject = new GameObject("UIEventQueue (test)");
+        queueObject.AddComponent<UIEventQueue>();
+      }
+    }
+
+    [TearDown]
+    public void TearDown()
+    {
+      if (world != null && world.IsCreated) {
+        var query = world.EntityManager.CreateEntityQuery(typeof(NotifyTestState));
+        if (query.CalculateEntityCount() == 1)
+          StateLifecycle.DestroyState<NotifyTestState>(world.EntityManager, query.GetSingletonEntity());
+        world.Dispose();
+      }
+      world = null;
+
+      if (queueObject != null)
+        UnityEngine.Object.DestroyImmediate(queueObject);
+      queueObject = null;
+    }
+
+    private EntityManager em => world.EntityManager;
+
+    [Test]
+    public void Recreated_WithAnUpdateWhileMissing_NotifiesAgain()
+    {
+      var entity = StateLifecycle.CreateState(em, default(NotifyTestState), "Notify");
+      notifier.Update();
+
+      StateLifecycle.DestroyState<NotifyTestState>(em, entity);
+      notifier.Update(); // the singleton is missing: OnStopRunning
+
+      StateLifecycle.CreateState(em, default(NotifyTestState), "Notify");
+      Assert.DoesNotThrow(() => notifier.Update());
+
+      Assert.That(NotifyTestNotificationSystem.eventCount, Is.EqualTo(2));
+    }
+
+    [Test]
+    public void Recreated_WithNoUpdateInBetween_NotifiesAgain_WithoutReadingTheDisposedState()
+    {
+      var entity = StateLifecycle.CreateState(em, default(NotifyTestState), "Notify");
+      notifier.Update();
+
+      StateLifecycle.DestroyState<NotifyTestState>(em, entity);
+      StateLifecycle.CreateState(em, default(NotifyTestState), "Notify");
+      Assert.DoesNotThrow(() => notifier.Update(),
+        "the notifier compared the new state against the disposed one");
+
+      Assert.That(NotifyTestNotificationSystem.eventCount, Is.EqualTo(2));
+    }
+
+    [Test]
+    public void UnchangedState_DoesNotNotifyTwice()
+    {
+      StateLifecycle.CreateState(em, default(NotifyTestState), "Notify");
+      notifier.Update();
+      notifier.Update();
+
+      Assert.That(NotifyTestNotificationSystem.eventCount, Is.EqualTo(1));
     }
   }
 }
