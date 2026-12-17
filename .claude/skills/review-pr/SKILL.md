@@ -10,7 +10,7 @@ Argument: a PR number or URL (`$ARGUMENTS`). The repo is `yohash/ECSReact`. `gh`
 Work through the phases in order, and keep the user posted after each one.
 
 **What running this skill approves.** Everything posted to GitHub is outward-facing, and the repo owner has approved these actions as part of every review. Asking the user to run this skill is the approval: do them as each phase says, without asking again:
-- **keep the computer awake** while you test and watch: request it (e.g. `request_keep_awake` with `until: "session_idle"`) before Phase 5, and release it when the review ends (Phase 7, "When the watch ends"). If the host can't hold it, say so and carry on;
+- **keep the computer awake** for the whole review: turn idle sleep off as the very first step (Phase 1, step 0), and restore the computer's normal sleep as the very last (Phase 7, "When the watch ends"). If the host can't hold it, say so and carry on;
 - **post the inline review** (Phase 3), **tick the PR body's checklist** and **post the summary comment** (Phase 6);
 - **commit and push Editor-generated `.meta` files** to the PR branch (Phase 5);
 - **post follow-up comments** during the watch (Phase 7).
@@ -40,6 +40,7 @@ Read the root `README.md`, `Assets/ECSReact/CHANGELOG.md` and the `Documentation
 
 ## Phase 1: Get on the PR branch
 
+0. **Keep the computer awake** before anything else: request a hold on idle sleep (e.g. `request_keep_awake` with `until: "session_idle"`), so Unity runs, Play-mode tests and the 2-hour watch aren't cut off. Tell the user it's on. If the host can't hold it, say so and carry on.
 1. `gh pr view <N> --json headRefName,headRefOid,baseRefName,title,body,files,additions,deletions,closingIssuesReferences`. If it fixes an issue, read the issue and its discussion too (`gh issue view <I> --comments`): the agreed approach is part of what you review against.
 2. Compare it with `git status -sb` and `git rev-parse HEAD`. If they differ:
    - the working tree must be clean (if it isn't, stop and ask). In particular, `Assets/ECSReact/Samples~` must not be renamed to `Samples` (the renamed folder is **not** gitignored: git shows the whole `Samples~` tree as deleted), and there must be no `Assets/_Generated/` or `Assets/_PRVerification/` left over;
@@ -132,7 +133,7 @@ The test cases are the PR body's **Verification** checklist (often grouped as "C
 
 ## Phase 5: Connect to Unity and verify
 
-Load the `unity:using-unity` skill and follow it to the Unity CLI guidance. If you haven't already, keep the computer awake now (see the intro): Play-mode runs and the watch mustn't be cut off by idle sleep.
+Load the `unity:using-unity` skill and follow it to the Unity CLI guidance. The keep-awake hold from Phase 1 step 0 must be on by now; if it isn't, request it before connecting.
 
 **Connect:**
 - Run `unity status --json`. If it fails, run `unity pipeline editors --json` and `unity editors running --json` to tell the cases apart:
@@ -275,6 +276,8 @@ Authors usually answer a review within the hour, with fix commits and inline rep
 
 **Working tree:** the user may be working in this checkout between checks. Switch branches only if the tree is clean. Otherwise, read the delta without checking out (`git diff`, `git show`), skip the Unity re-run and the meta commits, and say so in the follow-up and to the user. If any new files lack metas, list them in the follow-up.
 
-**When the watch ends,** whether on the sixth check or cancelled early, tell the user what changed, what you verified, and which items are still open. Leave no scheduled jobs behind, and release the keep-awake hold. A `session_idle` hold lets go on its own once the session goes quiet; tell the user that it has been, or will be, released.
+**When the watch ends,** whether on the sixth check or cancelled early, tell the user what changed, what you verified, and which items are still open. Leave no scheduled jobs behind.
+
+**Restore normal sleep, last of all.** Release the keep-awake hold so the computer's regular sleep settings apply again: use the host's release if it has one; a `session_idle` hold lets go on its own once the session has been quiet for a few minutes. Never change the user's own power settings. Tell the user that normal sleep has been, or is about to be, restored.
 
 **Learned something?** If the review turned up a new Editor or Entities gotcha, add it to memory `ecsreact-unity-validation-workflow` (or to this skill, if it's a lasting rule of the repo).
