@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## \[0.6.0] - 2026-12-17
+
+### Fixed
+
+###### Changes inside a state's native collections sent no state-change event (#25)
+
+`StateChangeNotificationSystem<T>` compared the state against a copy of last frame's value. For a `NativeList` / `NativeHashMap` field the copy is a handle to the same memory, so `Equals` compared the collection with itself. A change inside it was only noticed if a plain field changed in the same frame. In the BattleSystem sample, for example, `CharacterStatusState` holds only a map, so the code shows that choosing *Defend* changes it without notifying. States that implement `IInitializableState` or `IDisposable`, i.e. that hold native collections, now notify whenever something writes them. Override `CompareWithEquals` in a hand-written notifier to choose the behaviour yourself. See *State Change Detection* in `Documentation/API.md`.
+
+### Changed
+
+###### State-change detection skips states nobody wrote
+
+A notifier now checks the state's change version first, and calls `Equals` only in updates where something wrote the state. Generated reducers take write access whenever they process an action. Plain states notify exactly as before; their `Equals`, often a deep comparison, no longer runs every frame. Generated code is unchanged: no regeneration needed.
+
 ## \[0.5.0] - 2026-12-17
 
 ### Added
