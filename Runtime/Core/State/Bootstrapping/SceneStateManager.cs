@@ -28,6 +28,7 @@ namespace ECSReact.Core
 
     [SerializeField] private List<StateConfiguration> stateConfigurations = new();
 
+    private World world;
     private EntityManager entityManager;
     private Dictionary<Type, Entity> stateEntities = new();
     private Dictionary<Type, IStateInfo> mergedStateInfos = new();
@@ -52,7 +53,8 @@ namespace ECSReact.Core
 
     private void Start()
     {
-      initializeEntityManager();
+      if (!initializeEntityManager())
+        return;
       mergeAllRegistries();
       createStateEntities();
 
@@ -62,15 +64,44 @@ namespace ECSReact.Core
       }
     }
 
-    private void initializeEntityManager()
+    /// <summary>
+    /// Dispose this manager's states (see <see cref="IInitializableState"/>) and destroy their
+    /// singleton entities. If the world has already been torn down, StateTeardownSystem has
+    /// disposed them.
+    /// </summary>
+    private void OnDestroy()
     {
-      var world = World.DefaultGameObjectInjectionWorld;
-      if (world == null) {
-        Debug.LogError("No ECS World found. Make sure ECS is properly initialized.");
+      if (Instance != this)
+        return;
+      Instance = null;
+
+      if (world == null || !world.IsCreated) {
+        stateEntities.Clear();
         return;
       }
 
+      foreach (var kvp in stateEntities) {
+        if (!mergedStateInfos.TryGetValue(kvp.Key, out var stateInfo))
+          continue;
+        try {
+          StateLifecycle.DestroyState(entityManager, stateInfo, kvp.Value);
+        } catch (Exception e) {
+          Debug.LogError($"[SceneStateManager] Failed to tear down state {stateInfo.Name}: {e}");
+        }
+      }
+      stateEntities.Clear();
+    }
+
+    private bool initializeEntityManager()
+    {
+      world = World.DefaultGameObjectInjectionWorld;
+      if (world == null) {
+        Debug.LogError("No ECS World found. Make sure ECS is properly initialized.");
+        return false;
+      }
+
       entityManager = world.EntityManager;
+      return true;
     }
 
     private void mergeAllRegistries()
@@ -175,19 +206,10 @@ namespace ECSReact.Core
     private void createStateEntity(StateConfiguration config, IStateInfo stateInfo)
     {
       try {
-        // Create the singleton entity with a proper name
+        // Create the singleton entity, apply serialized defaults, then run
+        // IInitializableState.Initialize, all before any system can see the state.
         var entityName = new FixedString64Bytes($"{config.displayName}");
-        var entity = stateInfo.CreateSingleton(entityManager, entityName);
-
-        // Apply serialized defaults if available
-        if (!string.IsNullOrEmpty(config.serializedDefaults)) {
-          try {
-            var componentData = stateInfo.DeserializeJson(config.serializedDefaults);
-            stateInfo.SetComponent(entityManager, entity, componentData);
-          } catch (Exception e) {
-            Debug.LogWarning($"Failed to apply defaults for {config.displayName}: {e.Message}");
-          }
-        }
+        var entity = StateLifecycle.CreateState(entityManager, stateInfo, entityName, config.serializedDefaults);
 
         stateEntities[stateInfo.Type] = entity;
         Debug.Log($"Created state singleton: {entityName} (from {stateInfo.Namespace})");
