@@ -180,7 +180,11 @@ Each state's generated `StateChangeNotificationSystem<T>` runs in `UINotificatio
 1. **Was the state written?** Generated reducers take write access to the state singleton (`SystemAPI.GetSingletonRW<T>()`) whenever they process an action. That bumps the state's change version. If nothing wrote the state, no event is queued and `Equals` isn't called.
 2. **Did it change?**
    - **Plain states:** `Equals` decides, so a reducer that runs but changes nothing doesn't notify.
-   - **States holding native collections**, i.e. those implementing `IInitializableState` or `IDisposable`: every write notifies. The copy the notifier keeps shares its collections with the live state (they're handles), so `Equals` can't see changes made inside them ([#25](https://github.com/yohash/ECSReact/issues/25)).
+   - **States holding native containers** notify on every write. The copy the notifier keeps shares its containers with the live state (they're handles), so `Equals` can't see changes made inside them ([#25](https://github.com/yohash/ECSReact/issues/25)). A state counts as holding containers if either:
+     - it implements `IInitializableState` or `IDisposable`; or
+     - it has a field, directly or in a nested struct, that is a native container (`NativeArray`, `NativeList`, `NativeHashMap`, … anything marked `[NativeContainer]`), an `Unsafe*` collection, or a pointer. `BlobAssetReference` doesn't count: blobs are immutable.
+
+     `StateTypeTraits.HoldsNativeContainers(type)` runs the field check; it's computed once per type.
    - To choose the behaviour yourself in a hand-written notifier, override `protected virtual bool CompareWithEquals`.
 
 Consequences:

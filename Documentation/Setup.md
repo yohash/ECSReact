@@ -372,7 +372,7 @@ If your project follows the `upm` branch without pinning a tag or lock hash, the
 
 If your project follows the `upm` branch without pinning a tag or lock hash, the next package resolve picks up 0.6.0. Pin `#v0.5.0` if you aren't ready to upgrade.
 
-1. **States implementing `IInitializableState` or `IDisposable` now notify on every write**, including a reducer that ran but changed nothing. Subscribers to those states may be called more often than before. If one is expensive, make it cheap to repeat. Alternatively, override `CompareWithEquals` to return `true` in a hand-written notifier for that state, if its `Equals` can detect changes without reading collection contents (e.g. by comparing a version field you maintain).
+1. **States holding native containers now notify on every write**, including a reducer that ran but changed nothing. A state counts if it implements `IInitializableState` / `IDisposable`, or has a native container, `Unsafe*` collection or pointer field (see [API: State Change Detection](API.md#state-change-detection)). This includes collection states written before 0.5.0, which didn't notify for changes inside their collections at all. Subscribers to those states may be called more often than before. If one is expensive, make it cheap to repeat. Alternatively, override `CompareWithEquals` to return `true` in a hand-written notifier for that state, if its `Equals` can detect changes without reading collection contents (e.g. by comparing a version field you maintain).
 
 2. **Change state only through write access to the singleton.** That means a reducer, or a system using `SystemAPI.GetSingletonRW<T>()` / `SetSingleton`. Changes that go straight through a collection handle copied out of the state aren't detected.
 

@@ -14,7 +14,7 @@ namespace ECSReact.Core
   ///    the singleton (SystemAPI.GetSingletonRW) whenever they process an action, which bumps the
   ///    chunk's change version. A state nobody wrote is skipped without calling Equals.
   /// 2. If it was written, did it change? For plain states, Equals decides. For states that hold
-  ///    native collections (see <see cref="CompareWithEquals"/>), every write counts as a change:
+  ///    native containers (see <see cref="CompareWithEquals"/>), every write counts as a change:
   ///    the copy kept for comparison shares its collections with the live state, so Equals can't
   ///    see changes made inside them (#25).
   /// </summary>
@@ -31,14 +31,16 @@ namespace ECSReact.Core
 
     /// <summary>
     /// Whether a written state is compared with <see cref="IEquatable{T}.Equals(T)"/> before it
-    /// notifies. True for plain states. False for states that implement
-    /// <see cref="IInitializableState"/> or <see cref="IDisposable"/>, which are taken to hold
-    /// native collections: Equals can't detect changes inside those, so every write notifies.
-    /// Override to force either behaviour.
+    /// notifies. True for plain states. False for a state that holds native containers: one with
+    /// a native container, Unsafe* collection or pointer field (see
+    /// <see cref="StateTypeTraits.HoldsNativeContainers"/>), or one that implements
+    /// <see cref="IInitializableState"/> or <see cref="IDisposable"/>. Equals can't detect changes
+    /// inside those, so every write notifies. Override to force either behaviour.
     /// </summary>
     protected virtual bool CompareWithEquals =>
       !typeof(IInitializableState).IsAssignableFrom(typeof(T)) &&
-      !typeof(IDisposable).IsAssignableFrom(typeof(T));
+      !typeof(IDisposable).IsAssignableFrom(typeof(T)) &&
+      !StateTypeTraits.HoldsNativeContainers(typeof(T));
 
     protected override void OnCreate()
     {

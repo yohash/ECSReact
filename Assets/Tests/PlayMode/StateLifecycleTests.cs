@@ -359,6 +359,8 @@ namespace ECSReact.Tests
       if (queueObject != null)
         UnityEngine.Object.DestroyImmediate(queueObject);
       queueObject = null;
+
+      NotifyTestNotificationSystem.forceEquals = false;
     }
 
     private EntityManager em => world.EntityManager;
