@@ -714,14 +714,25 @@ public class GameMenuSystem : ReactiveUIComponent<GameState, UIState>
 <summary>Dynamic Element Composition</summary>
 
 ```csharp
-// Inventory state with items
-public struct InventoryState : IGameState, IEquatable<InventoryState>
+// Inventory state with items (see API: State Lifecycle and State Change Detection)
+public struct InventoryState : IGameState, IInitializableState, IDisposable, IEquatable<InventoryState>
 {
-    public NativeArray<ItemData> items;
+    public NativeList<ItemData> items;
     public int selectedSlot;
 
-    public bool Equals(InventoryState other) =>
-        items.SequenceEqual(other.items) && selectedSlot == other.selectedSlot;
+    public void Initialize() => items = new NativeList<ItemData>(16, Allocator.Persistent);
+
+    public void Dispose()
+    {
+        if (items.IsCreated)
+            items.Dispose();
+        items = default;
+    }
+
+    // Not used for change detection: a state holding a native container notifies on every
+    // write, because the notifier's copy shares the list. Comparing items here would compare
+    // the list with itself.
+    public bool Equals(InventoryState other) => selectedSlot == other.selectedSlot;
 }
 
 // Props for passing item data to children

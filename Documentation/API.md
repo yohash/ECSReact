@@ -139,7 +139,6 @@ SceneStateManager
 public struct InventoryState : IGameState, IInitializableState, IDisposable, IEquatable<InventoryState>
 {
   public int capacity;                    // can come from the inspector defaults
-  public int version;                     // bump in reducers that change items (see below)
   public NativeList<ItemData> items;
 
   // Called once, after inspector defaults are applied and before any system sees the state.
@@ -157,12 +156,10 @@ public struct InventoryState : IGameState, IInitializableState, IDisposable, IEq
     items = default;
   }
 
-  public bool Equals(InventoryState other) =>
-    capacity == other.capacity && version == other.version;
+  // Required by the notifier, but not used for change detection: see "State Change Detection".
+  public bool Equals(InventoryState other) => capacity == other.capacity;
 }
 ```
-
-`Equals` compares `version` rather than the list's contents: the notifier's copy of the last state shares the same list, so a content comparison would never see a change ([#25](https://github.com/yohash/ECSReact/issues/25)).
 
 Order of operations:
 
@@ -175,6 +172,27 @@ Both hooks are optional and independent, and work with existing generated regist
 **Destroy states through `SceneStateManager` or `StateLifecycle`, never with `EntityManager.DestroyEntity`.** The collections' handles live in the component, so once the entity is gone nothing can dispose them. `StateLifecycle` logs a warning when it finds a state it was tracking already destroyed.
 
 To create a state from your own code, use `StateLifecycle.CreateState(entityManager, initialState, name)`. It calls `Initialize()` on `initialState` before storing it. Destroy the state with `StateLifecycle.DestroyState<T>(entityManager, entity)`.
+
+### State Change Detection
+
+Each state's generated `StateChangeNotificationSystem<T>` runs in `UINotificationSystemGroup`, after every reducer of the frame. It queues a `{State}ChangedEvent` when the state changed since its last update:
+
+1. **Was the state written?** Generated reducers take write access to the state singleton (`SystemAPI.GetSingletonRW<T>()`) whenever they process an action. That bumps the state's change version. If nothing wrote the state, no event is queued and `Equals` isn't called.
+2. **Did it change?**
+   - **Plain states:** `Equals` decides, so a reducer that runs but changes nothing doesn't notify.
+   - **States holding native containers** notify on every write. The copy the notifier keeps shares its containers with the live state (they're handles), so `Equals` can't see changes made inside them ([#25](https://github.com/yohash/ECSReact/issues/25)). A state counts as holding containers if either:
+     - it implements `IInitializableState` or `IDisposable`; or
+     - it has a field, directly or in a nested struct, that is a native container (`NativeArray`, `NativeList`, `NativeHashMap`, … anything marked `[NativeContainer]`), an `Unsafe*` collection, or a pointer. `BlobAssetReference` doesn't count: blobs are immutable.
+
+     `StateTypeTraits.HoldsNativeContainers(type)` runs the field check; it's computed once per type.
+   - To choose the behaviour yourself in a hand-written notifier, override `protected virtual bool CompareWithEquals`.
+
+Consequences:
+
+- **Collection states can over-notify.** A reducer that takes write access but changes nothing (e.g. one that returns early for some actions) still queues an event.
+- **Change state through write access to the singleton**: in a reducer, or in a system using `SystemAPI.GetSingletonRW<T>()` / `SetSingleton`. A change made through a collection handle copied out of the state, e.g. `state.items.Add(…)` on a copy from `SceneStateManager.GetState`, bumps no version and isn't noticed.
+- **In change events for collection states, `oldState`'s collections are the same as `newState`'s**, so the two can't be diffed. Read the current contents from `newState`.
+- **Events hold live collection handles.** `UIEventQueue` may process an event in a later frame. If the state was destroyed by then, its collections are disposed and reading them throws.
 
 ## System Base Classes
 

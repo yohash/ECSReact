@@ -306,6 +306,11 @@ namespace ECSReact.Tests
   {
     public static int eventCount;
 
+    /// <summary>Set before the system is created: compare with Equals even though the state holds a collection.</summary>
+    public static bool forceEquals;
+
+    protected override bool CompareWithEquals => forceEquals || base.CompareWithEquals;
+
     protected override UIEvent CreateStateChangeEvent(NotifyTestState newState, NotifyTestState oldState, bool hasOldState)
     {
       eventCount++;
@@ -327,6 +332,9 @@ namespace ECSReact.Tests
     public void SetUp()
     {
       NotifyTestNotificationSystem.eventCount = 0;
+      // Force the Equals path, which reads the collection: comparing against the disposed state
+      // of a destroyed singleton would then throw.
+      NotifyTestNotificationSystem.forceEquals = true;
       world = new World("ECSReact Notification Recreate Test World");
       notifier = world.CreateSystemManaged<NotifyTestNotificationSystem>();
 
@@ -351,6 +359,8 @@ namespace ECSReact.Tests
       if (queueObject != null)
         UnityEngine.Object.DestroyImmediate(queueObject);
       queueObject = null;
+
+      NotifyTestNotificationSystem.forceEquals = false;
     }
 
     private EntityManager em => world.EntityManager;

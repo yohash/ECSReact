@@ -39,7 +39,7 @@
 - **Separate Concerns** - Domain state (game data) vs UI state (menu selections) vs Meta state (settings)
 - **Fixed-Size Collections** - Use `FixedList` types for predictable memory layout
 - **Native Collections Need a Lifecycle** - If state holds a `NativeList` / `NativeHashMap`, allocate it in `IInitializableState.Initialize()` and free it in `IDisposable.Dispose()` (see [State Lifecycle](API.md#state-lifecycle-native-collections)), not lazily in a reducer
-- **Value Equality** - Implement `IEquatable<T>` for efficient change detection
+- **Value Equality** - Implement `IEquatable<T>` for efficient change detection (it isn't used for states that hold native collections; see [State Change Detection](API.md#state-change-detection))
 - **Serialization-Ready** - State must be serializable for save/load and networking
 - **Version Your Schema** - Include version fields for migration compatibility
 - **Design for Undo** - Structure state to support undo/redo and replay systems
