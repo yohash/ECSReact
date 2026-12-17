@@ -25,6 +25,18 @@ namespace ECSReact.Core
       RequireForUpdate<T>();
     }
 
+    /// <summary>
+    /// The state singleton is gone (e.g. its SceneStateManager was destroyed). Forget the last
+    /// value: it may hold handles to native collections that were disposed with the state, and a
+    /// recreated state should notify as new.
+    /// </summary>
+    protected override void OnStopRunning()
+    {
+      hasLastState = false;
+      lastState = default;
+      base.OnStopRunning();
+    }
+
     protected override void OnUpdate()
     {
       var currentState = SystemAPI.GetSingleton<T>();

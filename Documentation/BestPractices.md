@@ -38,6 +38,7 @@
 - **Avoid Circular References** - Use Entity IDs, not object references, to prevent serialization issues
 - **Separate Concerns** - Domain state (game data) vs UI state (menu selections) vs Meta state (settings)
 - **Fixed-Size Collections** - Use `FixedList` types for predictable memory layout
+- **Native Collections Need a Lifecycle** - If state holds a `NativeList` / `NativeHashMap`, allocate it in `IInitializableState.Initialize()` and free it in `IDisposable.Dispose()` (see [State Lifecycle](API.md#state-lifecycle-native-collections)), not lazily in a reducer
 - **Value Equality** - Implement `IEquatable<T>` for efficient change detection
 - **Serialization-Ready** - State must be serializable for save/load and networking
 - **Version Your Schema** - Include version fields for migration compatibility

@@ -131,6 +131,41 @@ SceneStateManager
 └── GetAllStateEntities()                            // Query: Returns the IReadOnlyDictionary<Type, Entity> of entities
 ```
 
+### State Lifecycle: Native Collections
+
+`SceneStateManager` creates each state as a zeroed struct, so `NativeList` / `NativeHashMap` fields start unallocated. A state that holds native collections can opt in to two hooks:
+
+```csharp
+public struct InventoryState : IGameState, IInitializableState, IDisposable
+{
+  public int capacity;                    // can come from the inspector defaults
+  public NativeList<ItemData> items;
+
+  // Called once, after inspector defaults are applied and before any system sees the state.
+  public void Initialize()
+  {
+    items = new NativeList<ItemData>(capacity, Allocator.Persistent);
+  }
+
+  // Called when the SceneStateManager is destroyed or the world is torn down.
+  // Must be safe to call more than once.
+  public void Dispose()
+  {
+    if (items.IsCreated)
+      items.Dispose();
+    items = default;
+  }
+}
+```
+
+Order of operations:
+
+1. `SceneStateManager.Start()` creates the singleton entity, applies the inspector defaults and calls `Initialize()`, all in one call. No reducer, middleware or UI ever sees the state unallocated.
+2. `SceneStateManager.OnDestroy()` calls `Dispose()` and destroys the state's singleton entity.
+3. If the world is torn down first (e.g. exiting Play Mode), `StateTeardownSystem` calls `Dispose()` while the world's entities still exist.
+
+Both hooks are optional and independent, and work with existing generated registries; no regeneration needed. System `OnCreate()` runs before any state exists, so use `RequireForUpdate<T>()` rather than reading state there. `StateLifecycle.CreateState` / `DestroyState` run the same steps for states you create yourself.
+
 ## System Base Classes
 
 ```csharp

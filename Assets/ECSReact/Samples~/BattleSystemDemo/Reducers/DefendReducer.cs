@@ -28,11 +28,6 @@ namespace ECSReact.Samples.BattleSystem
       if (action.actionType != ActionType.Defend)
         return;
 
-      // Verify status HashMap exists
-      if (!state.statuses.IsCreated) {
-        state.statuses = new NativeHashMap<Entity, CharacterStatus>(16, Allocator.Persistent);
-      }
-
       // Get or create current status for this character
       CharacterStatus currentStatus = CharacterStatus.None;
       if (state.statuses.TryGetValue(action.actingCharacter, out var existingStatus)) {
